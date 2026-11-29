@@ -2007,8 +2007,8 @@ from `agent.messages` afterwards.
 ### D232. Ignored `wcmatch` advisory in the CI tools
 **Status:** accepted
 - **Context:** CVE-2026-132276 (GHSA-53pm-wgxf-c6qf, moderate; `wcmatch` 8.5.2, fixed in 11.2) turns
-  `deps` and the OSV scan red. Semgrep 1.181.0, the newest release past the cooldown, requires
-  `wcmatch~=8.3`, so no bump lets the fix in.
+  `deps` and the OSV scan red. Semgrep 1.186.0 (pinned here, the newest release past the cooldown)
+  and 1.187.0 both require `wcmatch~=8.3`, so no bump lets the fix in.
 - **What it is:** a polynomial-time ReDoS when untrusted names are matched against multi-star glob
   patterns. `semgrep scan` matches only this repo's own file paths against its own include/exclude
   globs, so no untrusted input reaches it.
