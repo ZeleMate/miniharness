@@ -40,3 +40,8 @@ reason = "opentelemetry-api 1.37 is pinned by Semgrep; the ReDoS is in tracepare
 id = "GHSA-53pm-wgxf-c6qf"
 ignoreUntil = 2027-01-28
 reason = "wcmatch 8.5.2 is capped by Semgrep (~=8.3, fix is 11.2); the ReDoS needs untrusted names, and semgrep scan only matches this repo's own paths"
+
+[[IgnoredVulns]]
+id = "GHSA-qx49-fqc8-xw99"
+ignoreUntil = 2026-12-06
+reason = "mcp 1.29.0 is pinned by Semgrep; the flaw is in mcp.client.auth (OAuth client), and CI never runs an MCP client. High: 7-day review"

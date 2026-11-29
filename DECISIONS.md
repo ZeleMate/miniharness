@@ -2016,3 +2016,7 @@ from `agent.messages` afterwards.
   `.github/tools/osv-scanner.toml` (review date 2027-01-28, the 60-day window for medium findings).
   **Revisit:** drop it once a Semgrep release allows `wcmatch>=11.2`. The app's own audit still has no
   exceptions.
+- **Also:** CVE-2026-115563 (GHSA-qx49-fqc8-xw99, high; `mcp` 1.29.0, fixed in 1.30.0): the OAuth
+  client (`mcp.client.auth`) could send credentials to an authorization server the MCP server picks.
+  Semgrep pins `mcp==1.29.0` through 1.187.0, and `semgrep scan` never runs an MCP client. Ignored the
+  same way with a 2026-12-06 review date, the 7-day window for high findings.

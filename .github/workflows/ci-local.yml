@@ -43,8 +43,9 @@ jobs:
       # MCP's HTTP server, server auth and client, and tracestate and traceparent
       # parsing (CVE-2026-126360: a ReDoS on untrusted trace headers). Semgrep also caps
       # wcmatch at ~=8.3 (CVE-2026-132276: a ReDoS on untrusted names; Semgrep matches only
-      # this repo's own paths). Remove each ignore once a Semgrep bump lets the fixed
-      # version in (DECISIONS.md D226, D227, D232).
+      # this repo's own paths). CVE-2026-115563 is in mcp's OAuth client, also never run.
+      # Remove each ignore once a Semgrep bump lets the fixed version in (DECISIONS.md
+      # D226, D227, D232).
       - name: Known vulnerabilities in the CI tools
         run: |
           uv export --project .github/tools --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/tools.txt"
@@ -55,7 +56,8 @@ jobs:
             --ignore-vuln CVE-2026-116685 \
             --ignore-vuln CVE-2026-116686 \
             --ignore-vuln CVE-2026-126360 \
-            --ignore-vuln CVE-2026-132276
+            --ignore-vuln CVE-2026-132276 \
+            --ignore-vuln CVE-2026-115563
 
   sast:
     runs-on: ubuntu-24.04
