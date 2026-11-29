@@ -2003,3 +2003,20 @@ from `agent.messages` afterwards.
   deleted.
 - **Still in place:** `Harness` rejects a cache inside the workspace (D214). A planted file can't run
   code now, but it can still forge a model response, tool calls included.
+
+### D232. Ignored `wcmatch` advisory in the CI tools
+**Status:** accepted
+- **Context:** CVE-2026-132276 (GHSA-53pm-wgxf-c6qf, moderate; `wcmatch` 8.5.2, fixed in 11.2) turns
+  `deps` and the OSV scan red. Semgrep 1.186.0 (pinned here, the newest release past the cooldown)
+  and 1.187.0 both require `wcmatch~=8.3`, so no bump lets the fix in.
+- **What it is:** a polynomial-time ReDoS when untrusted names are matched against multi-star glob
+  patterns. `semgrep scan` matches only this repo's own file paths against its own include/exclude
+  globs, so no untrusted input reaches it.
+- **Chosen:** ignore it next to D226 and D227, in `ci-local.yml`'s pip-audit step and
+  `.github/tools/osv-scanner.toml` (review date 2027-01-28, the 60-day window for medium findings).
+  **Revisit:** drop it once a Semgrep release allows `wcmatch>=11.2`. The app's own audit still has no
+  exceptions.
+- **Also:** CVE-2026-115563 (GHSA-qx49-fqc8-xw99, high; `mcp` 1.29.0, fixed in 1.30.0): the OAuth
+  client (`mcp.client.auth`) could send credentials to an authorization server the MCP server picks.
+  Semgrep pins `mcp==1.29.0` through 1.187.0, and `semgrep scan` never runs an MCP client. Ignored the
+  same way with a 2026-12-06 review date, the 7-day window for high findings.

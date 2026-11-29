@@ -8,8 +8,8 @@ requires-python = ">=3.13"
 dependencies = [
     "copier>=9.19",
     "pip-audit==2.10.1",
-    "semgrep==1.181.0",
-    "zizmor==1.31.1",
+    "semgrep==1.186.0",
+    "zizmor==1.33.0",
 ]
 
 [tool.uv]
