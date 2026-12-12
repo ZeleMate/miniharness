@@ -2020,3 +2020,8 @@ from `agent.messages` afterwards.
   client (`mcp.client.auth`) could send credentials to an authorization server the MCP server picks.
   Semgrep pins `mcp==1.29.0` through 1.187.0, and `semgrep scan` never runs an MCP client. Ignored the
   same way with a 2026-12-06 review date, the 7-day window for high findings.
+- **Renewed 2026-12-12:** Semgrep still pins `mcp==1.29.0` in 1.189.0, its newest release, so there is
+  no fix to take. The advisory only affects HTTP MCP clients that use the SDK's OAuth providers, and
+  CI runs none. The review date moves to 2027-02-10, with the other `mcp` ignores. That is on purpose
+  longer than the 7-day window for high findings: a weekly renewal would change nothing until Semgrep
+  moves. **Revisit:** drop it once a Semgrep release allows `mcp>=1.30.0`.
