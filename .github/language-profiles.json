@@ -1,0 +1,39 @@
+{
+  "_comment": "Written by the repo template from includes/languages.json (ADR 0006); refreshed by copier update. For scripts and skills: the checks AGENTS.md documents (run each in dir, in order), the lock command and the registry `publishes` sends packages to (null: none).",
+  "languages": [
+    {
+      "checks": [
+        {
+          "name": "install",
+          "run": "uv sync --locked"
+        },
+        {
+          "name": "format",
+          "run": "uv run ruff format --check ."
+        },
+        {
+          "name": "lint",
+          "run": "uv run ruff check ."
+        },
+        {
+          "name": "typecheck",
+          "run": "uv run mypy"
+        },
+        {
+          "name": "test",
+          "run": "uv run pytest --cov"
+        },
+        {
+          "name": "build",
+          "run": "uv build"
+        }
+      ],
+      "dir": ".",
+      "id": "python",
+      "lock": "uv lock",
+      "name": "Python",
+      "registry": "PyPI",
+      "toolchain": "uv"
+    }
+  ]
+}
