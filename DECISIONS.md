@@ -1969,9 +1969,9 @@ from `agent.messages` afterwards.
   are untrusted) to the OWASP LLM 2026 and Agentic Top 10 risks, with open items: no injection evals
   yet, and tool arguments aren't validated against their schemas. `SECURITY.md` names those classes
   as in scope. `REVIEW.md` is the rubric for human and AI review.
-- **Claude Code:** `.claude/settings.json` denies reading `.env` and key files and denies publishing
-  and force-pushing; a PostToolUse hook runs the locked ruff on edited Python files; a read-only
-  `code-reviewer` subagent and a `spec-review` skill apply `REVIEW.md` and check a diff against its
+- **Claude Code:** `.claude/settings.json` denies reading `.env` and key files (it also denied
+  publishing and force-pushing until D233); a PostToolUse hook runs the locked ruff on edited Python
+  files; a read-only `code-reviewer` subagent and a `spec-review` skill apply `REVIEW.md` and check a diff against its
   spec. `claude-review.yml` posts an advisory AI review on PRs: it is not a required check, runs on
   `pull_request` only (never `pull_request_target`) and skips forks.
 - **Local hooks:** `.pre-commit-config.yaml` runs Gitleaks, actionlint, zizmor and ruff before each
@@ -2025,3 +2025,13 @@ from `agent.messages` afterwards.
   CI runs none. The review date moves to 2027-02-10, with the other `mcp` ignores. That is on purpose
   longer than the 7-day window for high findings: a weekly renewal would change nothing until Semgrep
   moves. **Revisit:** drop it once a Semgrep release allows `mcp>=1.30.0`.
+
+### D233. No Claude Code rules for shell commands
+**Status:** accepted
+- **Context:** the template's `ask` rules prompted on every `git push` and `gh pr merge`, in every
+  permission mode, and a `PreToolUse` hook re-checked each command against the same rules.
+- **Chosen:** drop the `Bash(...)` rules and the hook, and let the agent's own permission mode judge
+  commands. The rules for reading `.env` and key files, editing `uv.lock` and editing
+  `.copier-answers.yml` stay.
+- **Costs:** publishing, force pushes and secret changes are no longer refused by the repo's own
+  config. The `main` ruleset still refuses force pushes there.
