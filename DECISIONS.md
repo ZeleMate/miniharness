@@ -2035,3 +2035,13 @@ from `agent.messages` afterwards.
   `.copier-answers.yml` stay.
 - **Costs:** publishing, force pushes and secret changes are no longer refused by the repo's own
   config. The `main` ruleset still refuses force pushes there.
+
+### D234. A second ignored `wcmatch` advisory in the CI tools
+**Status:** accepted
+- **Context:** CVE-2026-141598 (GHSA-5fhc-4v76-7q52, moderate; `wcmatch` 8.5.2, fixed in 13.0.0) turns
+  `deps` and the OSV scan red. Semgrep 1.190.0, its newest release, still requires `wcmatch~=8.3`.
+- **What it is:** the case D232's advisory left open: a ReDoS when a long untrusted path is matched
+  against a pattern with three or more `**`. `semgrep scan` matches only this repo's own paths. The
+  worst case is a CI job that runs into its timeout.
+- **Chosen:** ignore it next to D232's, in the same two files, with a review date of 2027-01-23.
+  **Revisit:** drop it once a Semgrep release allows `wcmatch>=13`.

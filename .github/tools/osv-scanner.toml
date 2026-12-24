@@ -4,7 +4,7 @@
 # of the flagged code runs:
 # CI only runs `semgrep scan`, never Semgrep's MCP server, and nothing in this lock
 # is shipped. Same advisories as ci-local.yml's pip-audit ignores (DECISIONS.md D226,
-# D227, D232). Each entry expires, so the scan fails again and the ignore gets re-checked.
+# D227, D232, D234). Each entry expires, so the scan fails again and the ignore gets re-checked.
 
 [[IgnoredVulns]]
 id = "GHSA-5h93-6whr-6q8j"
@@ -45,3 +45,8 @@ reason = "wcmatch 8.5.2 is capped by Semgrep (~=8.3, fix is 11.2); the ReDoS nee
 id = "GHSA-qx49-fqc8-xw99"
 ignoreUntil = 2027-02-10
 reason = "mcp 1.29.0 is pinned by Semgrep; the flaw is in mcp.client.auth (OAuth client), and CI never runs an MCP client. Renewed past the 7-day window for high findings (D232)"
+
+[[IgnoredVulns]]
+id = "GHSA-5fhc-4v76-7q52"
+ignoreUntil = 2027-01-23
+reason = "wcmatch 8.5.2 is capped by Semgrep (~=8.3, fix is 13.0.0); the ReDoS needs untrusted paths matched against patterns with several **, and semgrep scan only matches this repo's own paths (D234)"
