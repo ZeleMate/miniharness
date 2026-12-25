@@ -1,11 +1,30 @@
 """File tools confined to a workspace directory."""
 
+import codecs
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+from miniharness.storage import write_atomic
 from miniharness.tools.base import Tool, ToolResult
 
 MAX_READ_CHARS = 20_000  # keep one read from flooding the context window
+MAX_UNDO_BYTES = 10_000_000  # an overwrite keeps the old content in memory for undo
+
+# A workspace can be a real project folder. Credentials there must not reach the
+# provider, and a write to `.git` (hooks, config) can run code later (D240).
+_PROTECTED_NAMES = {
+    ".git",
+    ".ssh",
+    ".env",
+    ".envrc",
+    ".git-credentials",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+}
+_PROTECTED_SUFFIXES = (".pem", ".key")
 
 
 def resolve_in_workspace(workspace: Path, path: str) -> Path:
@@ -19,7 +38,40 @@ def resolve_in_workspace(workspace: Path, path: str) -> Path:
     target = (root / path).resolve()
     if not target.is_relative_to(root):
         raise PermissionError(f"Path {path!r} is outside the workspace")
+    # The resolved path, so a symlink with a harmless name doesn't get around it
+    if _is_protected(target.relative_to(root)):
+        raise PermissionError(
+            f"Path {path!r} is protected: it can hold credentials or run code"
+        )
     return target
+
+
+def _is_protected(relative: Path) -> bool:
+    # Every part, because a folder can be named `.env` too.
+    # casefold: on macOS and Windows, ".ENV" opens ".env"
+    return any(_is_protected_name(part.casefold()) for part in relative.parts)
+
+
+def _is_protected_name(name: str) -> bool:
+    return (
+        name in _PROTECTED_NAMES
+        or (name.startswith(".env.") and name != ".env.example")
+        or name.endswith(_PROTECTED_SUFFIXES)
+    )
+
+
+def _read_bytes(target: Path, limit: int) -> tuple[bytes, int]:
+    """Up to `limit` bytes of a regular file, and the file's full size.
+
+    `target` is already resolved, so a symlink there now was swapped in since the
+    check: O_NOFOLLOW refuses it. O_NONBLOCK keeps a named pipe from hanging the run.
+    """
+    extra = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with open(target, "rb", opener=lambda p, flags: os.open(p, flags | extra)) as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise PermissionError(f"{target.name} is not a regular file")
+        return f.read(limit), info.st_size
 
 
 class ReadFile(Tool):
@@ -37,19 +89,24 @@ class ReadFile(Tool):
         self.workspace = workspace
 
     def run(self, path: str) -> ToolResult:
-        text = resolve_in_workspace(self.workspace, path).read_text(encoding="utf-8")
+        # UTF-8 needs at most 4 bytes per character, so a cut file always yields at least
+        # one character too many, which is what adds the note below
+        limit = (MAX_READ_CHARS + 1) * 4
+        data, size = _read_bytes(resolve_in_workspace(self.workspace, path), limit)
+        # A cut can fall inside a character: only the end of the file must be complete
+        text = codecs.getincrementaldecoder("utf-8")().decode(
+            data, final=len(data) < limit
+        )
         if len(text) > MAX_READ_CHARS:
-            text = (
-                text[:MAX_READ_CHARS] + f"\n[truncated: file is {len(text)} characters]"
-            )
+            text = text[:MAX_READ_CHARS] + f"\n[truncated: file is {size} bytes]"
         return ToolResult(text)
 
 
 @dataclass
 class _WriteUndo:
     target: Path
-    previous: str | None  # None means the file did not exist
-    written: str
+    previous: bytes | None  # None means the file did not exist
+    written: bytes
 
 
 class WriteFile(Tool):
@@ -71,27 +128,42 @@ class WriteFile(Tool):
 
     def run(self, path: str, content: str) -> ToolResult:
         target = resolve_in_workspace(self.workspace, path)
-        previous = target.read_text(encoding="utf-8") if target.exists() else None
+        data = content.encode("utf-8")  # before touching the file: this can fail
+        previous = _previous(target) if target.exists() else None
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        write_atomic(target, data, mode=0o666, keep_mode=True)  # 0o666: umask applies
         verb = "Overwrote" if previous is not None else "Created"
         return ToolResult(
             f"{verb} {path} ({len(content)} characters)",
-            _WriteUndo(target, previous, content),
+            _WriteUndo(target, previous, data),
         )
 
     def undo(self, undo_info: _WriteUndo) -> None:
-        current = (
-            undo_info.target.read_text(encoding="utf-8")
-            if undo_info.target.exists()
-            else None
-        )
-        if current != undo_info.written:
-            # Someone changed the file after us; restoring would destroy their edit
+        target = undo_info.target
+        # Someone changed the file after us, or put a symlink in its path: restoring
+        # would destroy their edit, or write outside the workspace
+        if target.resolve() != target or not target.exists():
+            unchanged = False
+        else:
+            # One byte more than we wrote is enough to notice an appended edit
+            current, _ = _read_bytes(target, len(undo_info.written) + 1)
+            unchanged = current == undo_info.written
+        if not unchanged:
             raise RuntimeError(
-                f"{undo_info.target.name} changed since it was written; not undoing"
+                f"{target.name} changed since it was written; not undoing"
             )
         if undo_info.previous is None:
-            undo_info.target.unlink()
+            target.unlink()
         else:
-            undo_info.target.write_text(undo_info.previous, encoding="utf-8")
+            write_atomic(target, undo_info.previous, keep_mode=True)
+
+
+def _previous(target: Path) -> bytes:
+    """What an overwrite must keep so undo can restore it exactly."""
+    if not os.access(target, os.W_OK):  # replacing a file doesn't check this by itself
+        raise PermissionError(f"{target.name} is read-only")
+    previous, size = _read_bytes(target, MAX_UNDO_BYTES + 1)
+    if len(previous) > MAX_UNDO_BYTES:
+        raise ValueError(f"{target.name} is too large to overwrite ({size} bytes)")
+    previous.decode("utf-8")  # refuse to replace a binary file with text
+    return previous

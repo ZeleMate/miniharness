@@ -15,7 +15,7 @@ Requires [uv](https://docs.astral.sh/uv/).
 ```bash
 uv sync
 uv run pytest                     # offline: uses the mock provider
-cp .env.example .env              # add OPENROUTER_API_KEY, or use `ant auth login` for Anthropic
+install -m 600 .env.example .env  # add OPENROUTER_API_KEY, or use `ant auth login` for Anthropic
 uv run examples/hello.py "What is (17 * 23) + 4?"
 ```
 

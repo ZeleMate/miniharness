@@ -20,6 +20,7 @@ default would have silently skipped the budget.
 
 import hashlib
 import json
+import math
 from collections.abc import Iterator
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -31,6 +32,7 @@ from miniharness.errors import BudgetExceeded, CircuitOpenError, MalformedRespon
 from miniharness.providers.base import Provider
 from miniharness.providers.proxies import LazyProvider
 from miniharness.providers.streaming import as_stream, stream_from
+from miniharness.storage import write_atomic
 from miniharness.types import (
     Completed,
     LLMResponse,
@@ -76,9 +78,9 @@ class UsageTracker(_Wrapper):
     ) -> LLMResponse:
         try:
             response = self.inner.complete(messages, tools)
-        except MalformedResponseError as e:
-            # A bad reply was still generated and billed
-            self.calls.append(e.usage or Usage())
+        except Exception as e:
+            if (usage := _billed_by(e)) is not None:
+                self.calls.append(usage)
             raise
         self.calls.append(response.usage or Usage())
         return response
@@ -94,9 +96,10 @@ class UsageTracker(_Wrapper):
                     recorded = True
                 started = True
                 yield chunk
-        except MalformedResponseError as e:
-            self.calls.append(e.usage or Usage())
-            recorded = True
+        except Exception as e:
+            if (usage := _billed_by(e)) is not None:
+                self.calls.append(usage)
+                recorded = True
             raise
         finally:
             if started and not recorded:
@@ -123,6 +126,8 @@ class BudgetGuard(_Wrapper):
 
     def __init__(self, tracker: UsageTracker, limit_usd: float):
         super().__init__(tracker)
+        if not limit_usd >= 0:  # catches NaN too: `spent >= nan` is never true
+            raise ValueError(f"The budget must be 0 or more, not {limit_usd}")
         self.tracker = tracker
         self.limit_usd = limit_usd
 
@@ -140,7 +145,7 @@ class BudgetGuard(_Wrapper):
 
     def _check(self) -> None:
         spent = self.tracker.total.cost_usd
-        if spent is None:
+        if spent is None or not math.isfinite(spent):
             # Fail closed: a budget we can't measure is a budget we can't enforce
             raise BudgetExceeded(
                 "Cost of an earlier call is unknown; can't enforce the budget"
@@ -279,7 +284,7 @@ def _store(file: Path, response: LLMResponse) -> None:
         }
     )
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(blob, encoding="utf-8")
+    write_atomic(file, blob.encode())  # private: a response can quote anything
 
 
 def _innermost(provider: Provider) -> Provider:
@@ -349,7 +354,10 @@ class FallbackChain:
         for i, provider in enumerate(self.providers):
             try:
                 response = provider.complete(messages, tools)
-            except self.on as e:
+            except Exception as e:
+                if not isinstance(e, self.on):
+                    _charge_earlier_links(e, billed)
+                    raise
                 self.failures.append((provider, f"{type(e).__name__}: {e}"))
                 if i == last:
                     _charge_earlier_links(e, billed)
@@ -386,15 +394,18 @@ class FallbackChain:
                         yield chunk
                     else:
                         response = chunk.response
-            except self.on as e:
+                if response is None:
+                    raise RuntimeError("Stream ended without a Completed chunk")
+            except Exception as e:
+                if not isinstance(e, self.on):
+                    _charge_earlier_links(e, billed, partial=shown)
+                    raise
                 self.failures.append((provider, f"{type(e).__name__}: {e}"))
                 if shown or i == last:
-                    _charge_earlier_links(e, billed)
+                    _charge_earlier_links(e, billed, partial=shown)
                     raise
                 _keep_billed(e, billed)
                 continue
-            if response is None:
-                raise RuntimeError("Stream ended without a Completed chunk")
             if (
                 self.on_refusal
                 and response.stop_reason == "refusal"
@@ -411,9 +422,8 @@ class FallbackChain:
 
 
 def _keep_billed(error: Exception, billed: list[Usage]) -> None:
-    # Of the transient errors, only a malformed reply was generated (and billed)
-    if isinstance(error, MalformedResponseError):
-        billed.append(error.usage or Usage())
+    if (usage := _billed_by(error)) is not None:
+        billed.append(usage)
 
 
 def _total(usage: Usage | None, billed: list[Usage]) -> Usage | None:
@@ -431,11 +441,27 @@ def _add_billed(response: LLMResponse, billed: list[Usage]) -> LLMResponse:
     )
 
 
-def _charge_earlier_links(error: Exception, billed: list[Usage]) -> None:
-    """Let the error the chain gives up with carry the earlier links' usage, if it can.
+def _charge_earlier_links(
+    error: Exception, billed: list[Usage], partial: bool = False
+) -> None:
+    """Let the error the chain gives up with carry the earlier links' usage.
 
-    Only a MalformedResponseError carries usage. After another error (say the backup is
-    down too), the cost of an earlier skipped refusal is lost (D213).
+    A MalformedResponseError has its own usage to add to. Any other error (say the
+    backup is down too) was free, but the skipped replies before it weren't (D242).
+    `partial`: text had already arrived, so the failed reply's own cost is unknown.
     """
-    if billed and isinstance(error, MalformedResponseError):
+    if not billed:
+        return
+    if isinstance(error, MalformedResponseError):
         error.usage = _total(error.usage, billed)
+    else:
+        # A nested chain may have put its own skipped links on the error already
+        own = _billed_by(error) or Usage(cost_usd=None if partial else 0.0)
+        error.billed = sum(billed, own)  # type: ignore[attr-defined]
+
+
+def _billed_by(error: Exception) -> Usage | None:
+    """What a failed call cost, or None if nothing was billed for it."""
+    if isinstance(error, MalformedResponseError):
+        return error.usage or Usage()  # a bad reply was still generated and billed
+    return getattr(error, "billed", None)

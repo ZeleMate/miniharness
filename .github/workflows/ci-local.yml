@@ -43,24 +43,11 @@ jobs:
         run: |
           uv export --project .github/tools --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/copier.txt"
           uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/copier.txt"
-      # The CI tools only. Semgrep pins mcp exactly, so it can't be upgraded until
-      # Semgrep moves. All are in code `semgrep scan` never runs: MCP's HTTP server,
-      # server auth and client. Semgrep also caps wcmatch at ~=8.3
-      # (CVE-2026-132276 and CVE-2026-141598: ReDoS on untrusted names;
-      # Semgrep matches only this repo's own paths). CVE-2026-115563 is in mcp's OAuth client, also never run.
-      # Remove each ignore once a Semgrep bump lets the fixed version in (DECISIONS.md
-      # D226, D227, D232, D234, D235).
-      - name: Known vulnerabilities in the CI tools
+      # Semgrep pins two vulnerable packages; ci/pyproject.toml overrides both (DECISIONS.md D238).
+      - name: Known vulnerabilities in the CI tools (no exceptions)
         run: |
           uv export --project ci --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/tools.txt"
-          uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/tools.txt" \
-            --ignore-vuln CVE-2026-59951 \
-            --ignore-vuln CVE-2026-116684 \
-            --ignore-vuln CVE-2026-116685 \
-            --ignore-vuln CVE-2026-116686 \
-            --ignore-vuln CVE-2026-132276 \
-            --ignore-vuln CVE-2026-141598 \
-            --ignore-vuln CVE-2026-115563
+          uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/tools.txt"
 
   sast:
     runs-on: ubuntu-24.04

@@ -5,6 +5,7 @@ Pure translation, no network. Works for any OpenAI-compatible server
 """
 
 import json
+import math
 from collections.abc import Iterable, Iterator
 from typing import Any
 
@@ -41,6 +42,8 @@ class OpenAIChatAdapter:
         return request
 
     def from_wire(self, response: Any) -> LLMResponse:
+        if not response.choices:
+            raise _no_choices(self._usage(response), getattr(response, "error", None))
         choice = response.choices[0]
         calls = [
             (tc.id, tc.function.name, tc.function.arguments)
@@ -64,11 +67,15 @@ class OpenAIChatAdapter:
         calls: dict[int, list[str]] = {}  # index -> [id, name, arguments so far]
         finish_reason = None
         usage = None
+        answered = False
+        error = None
         for chunk in chunks:
+            error = getattr(chunk, "error", None) or error
             if getattr(chunk, "usage", None) is not None:
                 usage = self._usage(chunk)
             if not chunk.choices:
                 continue
+            answered = True
             choice = chunk.choices[0]
             delta = choice.delta
             if delta.content:
@@ -81,6 +88,8 @@ class OpenAIChatAdapter:
                     call[1] = tc.function.name or call[1]
                     call[2] += tc.function.arguments or ""
             finish_reason = choice.finish_reason or finish_reason
+        if not answered:
+            raise _no_choices(usage, error)
         ordered = [(call[0], call[1], call[2]) for _, call in sorted(calls.items())]
         yield Completed(self._response("".join(text), ordered, finish_reason, usage))
 
@@ -93,10 +102,11 @@ class OpenAIChatAdapter:
     ) -> LLMResponse:
         try:
             tool_calls = [
-                ToolCall(id=id_, name=name, arguments=json.loads(arguments or "{}"))
+                ToolCall(id=id_, name=name, arguments=_arguments(arguments))
                 for id_, name, arguments in calls
             ]
-        except json.JSONDecodeError as e:
+        # ValueError: bad JSON or a number too long to parse. RecursionError: nested too deep
+        except (ValueError, RecursionError) as e:
             raise MalformedResponseError(
                 f"Tool-call arguments are not valid JSON: {e}", usage
             ) from e
@@ -119,9 +129,14 @@ class OpenAIChatAdapter:
         if usage is None:
             return None
         # OpenRouter adds `cost` (USD); plain OpenAI-compatible servers don't
-        return Usage(
-            usage.prompt_tokens, usage.completion_tokens, getattr(usage, "cost", None)
-        )
+        cost = getattr(usage, "cost", None)
+        if (
+            isinstance(cost, bool)
+            or not isinstance(cost, int | float)
+            or not 0 <= cost < math.inf
+        ):
+            cost = None  # not a usable price: unknown, so a budget fails closed (D48)
+        return Usage(usage.prompt_tokens, usage.completion_tokens, cost)
 
     def _message(self, m: Message) -> dict[str, Any]:
         if m.role == "assistant":
@@ -146,3 +161,33 @@ class OpenAIChatAdapter:
                 "content": m.content,
             }
         return {"role": m.role, "content": m.content}
+
+
+def _no_choices(usage: Usage | None, error: Any) -> MalformedResponseError:
+    # OpenRouter reports some upstream failures as a 200 without choices. With no usage
+    # either, nothing was generated: that's free, not unknown, so a retry may follow
+    return MalformedResponseError(
+        f"The reply has no choices (error: {error})", usage or Usage(cost_usd=0.0)
+    )
+
+
+def _arguments(text: str | None) -> dict[str, Any]:
+    arguments = json.loads(
+        text or "{}", parse_constant=_reject_constant, parse_float=_finite
+    )
+    if not isinstance(arguments, dict):
+        raise ValueError(f"expected an object, not {type(arguments).__name__}")  # noqa: TRY004
+    return arguments
+
+
+def _reject_constant(name: str) -> None:
+    # Python accepts NaN and Infinity, but they aren't JSON: replaying them would fail
+    raise ValueError(f"{name} is not JSON")
+
+
+def _finite(text: str) -> float:
+    if not math.isfinite(
+        number := float(text)
+    ):  # 1e999 is valid JSON, but parses to inf
+        raise ValueError(f"{text} is too large")
+    return number

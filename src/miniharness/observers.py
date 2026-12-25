@@ -18,6 +18,8 @@ from miniharness.events import (
     TokenStreamed,
     ToolCalled,
 )
+from miniharness.storage import append_private
+from miniharness.text import printable
 
 
 class ConsolePrinter:
@@ -37,7 +39,8 @@ class ConsolePrinter:
             if not self._mid_line:
                 self.stream.write(f"  {indent}> ")
                 self._mid_line = True
-            self.stream.write(event.text.replace("\n", f"\n  {indent}  "))
+            text = printable(event.text)
+            self.stream.write(text.replace("\n", f"\n  {indent}  "))
             self.stream.flush()
             return
         if self._mid_line:
@@ -64,7 +67,7 @@ class ConsolePrinter:
                 pass  # the caller prints the answer
 
     def _print(self, text: str) -> None:
-        print(f"  {text}", file=self.stream)
+        print(f"  {printable(text)}", file=self.stream)
 
 
 class JsonlTracer:
@@ -88,8 +91,7 @@ class JsonlTracer:
             **dataclasses.asdict(event),
         }
         # Opened per event: slower, but every line is on disk even if the run crashes
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, default=_json_default) + "\n")
+        append_private(self.path, json.dumps(record, default=_json_default) + "\n")
 
 
 def _json_default(value: Any) -> Any:

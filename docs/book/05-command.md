@@ -48,7 +48,8 @@ changes something permanently.
 To make undo real, this stage adds `read_file` and `write_file`, confined to a workspace directory (D31).
 The confinement detail matters: the path is *resolved* first, following `..` and symlinks, and only then
 checked to be inside the workspace. Checking the raw string for `..` would miss a symlink pointing outside.
-Tests cover `../escape.txt`, absolute paths and a malicious symlink.
+Tests cover `../escape.txt`, absolute paths and a malicious symlink. A path inside the workspace can still
+be off limits: `.env`, key files and `.git` are refused too (D240).
 
 ## Five decisions worth studying
 

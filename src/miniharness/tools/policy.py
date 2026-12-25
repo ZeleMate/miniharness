@@ -58,7 +58,8 @@ class PolicyChain:
                 f"{call.name} needs approval and no approver is available",
                 decision.policy,
             )
-        if self.approver(call):
+        # Exactly True: a forgotten `await` returns a coroutine, which is truthy (D239)
+        if self.approver(call) is True:
             return Decision(Verdict.ALLOW, f"{call.name} was approved", decision.policy)
         return Decision(
             Verdict.DENY,

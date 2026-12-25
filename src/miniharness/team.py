@@ -16,10 +16,19 @@ from typing import TYPE_CHECKING
 from miniharness.events import MessageRouted
 from miniharness.lifecycle import Done, Stopped
 from miniharness.tools.toolbox import ToolSet, execute_split
+from miniharness.tools.validation import check_arguments
 from miniharness.types import ToolCall, ToolSpec
 
 if TYPE_CHECKING:
     from miniharness.agent import Agent
+
+
+# Recipients are checked by the Team itself, with a clearer error (D138)
+_SEND_MESSAGE = {
+    "type": "object",
+    "properties": {"to": {"type": "string"}, "text": {"type": "string"}},
+    "required": ["to", "text"],
+}
 
 
 @dataclass(frozen=True)
@@ -44,7 +53,8 @@ class _MemberTools:
     @property
     def tools(self):
         # Coordination tools have no side effects, so only the member's own tools count
-        return getattr(self.inner, "tools", {})
+        # None if they can't be inspected, so AgentTool assumes the worst
+        return getattr(self.inner, "tools", None)
 
     def specs(self) -> dict[str, ToolSpec]:
         specs = dict(self.inner.specs())
@@ -82,10 +92,12 @@ class _MemberTools:
 
     def _team_call(self, call: ToolCall) -> str:
         if call.name == "send_message":
+            try:
+                check_arguments(_SEND_MESSAGE, call.arguments)
+            except TypeError as e:
+                return f"Error: {type(e).__name__}: {e}"
             return self.team._send(
-                self.member,
-                call.arguments.get("to", ""),
-                call.arguments.get("text", ""),
+                self.member, call.arguments["to"], call.arguments["text"]
             )
         return self.team._approve(self.member)
 

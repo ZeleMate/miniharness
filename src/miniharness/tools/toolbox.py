@@ -17,6 +17,7 @@ from typing import Protocol
 from miniharness.events import EventBus, ToolCalled
 from miniharness.tools.base import IrreversibleError, Tool, ToolCommand
 from miniharness.tools.policy import Decision, PolicyChain, Verdict, default_policy
+from miniharness.tools.validation import check_arguments
 from miniharness.types import ToolCall, ToolSpec
 
 
@@ -113,8 +114,13 @@ class Toolbox:
 
     def _run_group(self, calls: list[ToolCall]) -> list[str]:
         # Policies decide here, in order and on this thread: they count calls and
-        # may ask a human (D219). Only allowed calls become commands.
-        decisions = [self._decide(call) for call in calls]
+        # may ask a human (D219). Only allowed calls become commands. A call that
+        # can't run is turned away first, so nobody is asked to approve it (D241).
+        problems = [self._problem(call) for call in calls]
+        decisions = [
+            self._decide(call) if problem is None else None
+            for call, problem in zip(calls, problems)
+        ]
         commands = {
             i: ToolCommand(self._tools[call.name], call)
             for i, (call, decision) in enumerate(zip(calls, decisions))
@@ -126,8 +132,9 @@ class Toolbox:
         outputs = []
         for i, (call, decision) in enumerate(zip(calls, decisions)):
             if decision is None:
+                known = call.name in self._tools
                 outputs.append(
-                    self._report(call, f"Error: unknown tool {call.name!r}", None)
+                    self._report(call, f"Error: {problems[i]}", None, failed=known)
                 )
             elif i not in commands:
                 outputs.append(
@@ -148,12 +155,19 @@ class Toolbox:
                 outputs.append(self._report(call, command.result.output, decision))
         return outputs
 
-    def _decide(self, call: ToolCall) -> Decision | None:
-        """The policy's decision, or None for a tool that doesn't exist."""
+    def _problem(self, call: ToolCall) -> str | None:
+        """Why this call can't run at all: no such tool, or arguments its schema rejects."""
         tool = self._tools.get(call.name)
         if tool is None:
-            return None
-        decision = self.policy.decide(call, tool)
+            return f"unknown tool {call.name!r}"
+        try:
+            check_arguments(tool.parameters, call.arguments)
+        except (TypeError, ValueError) as e:
+            return f"{type(e).__name__}: {e}"
+        return None
+
+    def _decide(self, call: ToolCall) -> Decision:
+        decision = self.policy.decide(call, self._tools[call.name])
         if decision.verdict is not Verdict.ALLOW:
             self.denied.append((call, decision))
         return decision

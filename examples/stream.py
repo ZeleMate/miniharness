@@ -22,7 +22,8 @@ from miniharness.events import (
     TokenStreamed,
     ToolCalled,
 )
-from miniharness.providers import UsageTracker, create_provider
+from miniharness.providers import build_stack
+from miniharness.text import printable
 from miniharness.tools import Toolbox, default_tools
 
 
@@ -34,18 +35,22 @@ def main() -> None:
         "--max-words", type=int, help="stop after this many streamed words"
     )
     parser.add_argument(
+        "--budget", type=float, default=0.05, help="stop after spending this many USD"
+    )
+    parser.add_argument(
         "task",
         nargs="?",
         default="What is 17 * 23? Then explain in two sentences how you got it.",
     )
     args = parser.parse_args()
 
-    tracker = UsageTracker(create_provider(args.model))
+    stack = build_stack(args.model, budget=args.budget)
+    tracker = stack.tracker
     events = (
         EventBus()
     )  # shared, so ToolCalled reaches the iterator too (D98); nobody subscribes
     agent = Agent(
-        tracker,
+        stack.provider,
         tools=Toolbox(default_tools(), events=events),
         events=events,
         stream=True,
@@ -58,13 +63,14 @@ def main() -> None:
         for event in run:
             match event:
                 case TokenStreamed(text=text):
-                    print(text, end="", flush=True)
+                    print(printable(text), end="", flush=True)
                     words += len(text.split())
                     if args.max_words and words >= args.max_words:
                         print(" […stopped by the caller]")
                         break
                 case ToolCalled(call=call, output=output):
-                    print(f"\n  ⚙ {call.name}({call.arguments}) -> {output}\n")
+                    line = f"{call.name}({call.arguments}) -> {output}"
+                    print(f"\n  ⚙ {printable(line)}\n")
                 case ModelCalled(usage=usage, duration_s=secs) if usage is not None:
                     print(f"\n  ({usage.output_tokens} tokens, {secs:.1f}s)")
                 case RunFinished(state=state):
