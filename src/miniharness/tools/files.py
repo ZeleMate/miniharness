@@ -23,7 +23,8 @@ _PROTECTED_NAMES = {
     ".npmrc",
     ".pypirc",
 }
-_PROTECTED_SUFFIXES = (".pem", ".key")
+_PROTECTED_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".ppk")
+_SSH_KEY = re.compile(r"id_(rsa|dsa|ecdsa|ed25519)(_sk)?")
 # .env, .env-prod, prod.env.local, .envrc, .envs/
 _ENV_FILE = re.compile(r".*\.env(?![a-z])|\.env(rc|s|local|dev|prod)")
 
@@ -58,6 +59,7 @@ def _is_protected_name(name: str) -> bool:
         name in _PROTECTED_NAMES
         or (_ENV_FILE.match(name) is not None and name != ".env.example")
         or name.endswith(_PROTECTED_SUFFIXES)
+        or _SSH_KEY.fullmatch(name) is not None
     )
 
 
@@ -165,6 +167,8 @@ def _previous(target: Path) -> bytes:
     """What an overwrite must keep so undo can restore it exactly."""
     if not os.access(target, os.W_OK):  # replacing a file doesn't check this by itself
         raise PermissionError(f"{target.name} is read-only")
+    if not os.access(target.parent, os.W_OK):  # an atomic write needs a file next to it
+        raise PermissionError(f"the folder of {target.name} is read-only")
     previous, size = _read_bytes(target, MAX_UNDO_BYTES + 1)
     if len(previous) > MAX_UNDO_BYTES:
         raise ValueError(f"{target.name} is too large to overwrite ({size} bytes)")

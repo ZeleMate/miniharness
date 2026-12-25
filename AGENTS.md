@@ -1,7 +1,7 @@
 # Agent guide
 
 `miniharness` teaches the classic design patterns through a small LLM agent harness. The material:
-`docs/book/` (one chapter per build stage), `DECISIONS.md` (design rationale, cited as **D1**–**D228**),
+`docs/book/` (one chapter per build stage), `DECISIONS.md` (design rationale, cited by number, e.g. **D63**),
 `PATTERNS.md` (a workbook with a **Try it** exercise and an empty **Your notes** slot per pattern), and the
 code in `src/miniharness/`.
 

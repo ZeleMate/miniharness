@@ -73,6 +73,12 @@ class UsageTracker(_Wrapper):
         super().__init__(inner)
         self.calls: list[Usage] = []
 
+    def _record(self, usage: Usage) -> None:
+        cost = usage.cost_usd
+        if cost is not None and not 0 <= cost < math.inf:
+            usage = replace(usage, cost_usd=None)  # a negative price would be a refund
+        self.calls.append(usage)
+
     def complete(
         self, messages: list[Message], tools: dict[str, ToolSpec]
     ) -> LLMResponse:
@@ -80,9 +86,9 @@ class UsageTracker(_Wrapper):
             response = self.inner.complete(messages, tools)
         except Exception as e:
             if (usage := _billed_by(e)) is not None:
-                self.calls.append(usage)
+                self._record(usage)
             raise
-        self.calls.append(response.usage or Usage())
+        self._record(response.usage or Usage())
         return response
 
     def stream(
@@ -92,20 +98,20 @@ class UsageTracker(_Wrapper):
         try:
             for chunk in stream_from(self.inner, messages, tools):
                 if isinstance(chunk, Completed):
-                    self.calls.append(chunk.response.usage or Usage())
+                    self._record(chunk.response.usage or Usage())
                     recorded = True
                 started = True
                 yield chunk
         except Exception as e:
             if (usage := _billed_by(e)) is not None:
-                self.calls.append(usage)
+                self._record(usage)
                 recorded = True
             raise
         finally:
             if started and not recorded:
                 # Abandoned or broken mid-stream: tokens were generated and billed,
                 # but the usage never arrived. Unknown cost makes the budget fail closed.
-                self.calls.append(Usage())
+                self._record(Usage())
 
     @property
     def total(self) -> Usage:

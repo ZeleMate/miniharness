@@ -12,6 +12,15 @@ from miniharness.types import LLMResponse, Message, StreamChunk, ToolSpec, Usage
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 
+def _has_output(choice: Any) -> bool:
+    """Whether a chunk holds anything generated. The first one often has only a role."""
+    fields = {
+        **vars(choice.delta),
+        **(getattr(choice.delta, "model_extra", None) or {}),
+    }
+    return any(value for name, value in fields.items() if name != "role")
+
+
 @register_provider("openrouter")
 class OpenRouterProvider:
     def __init__(self, model: str | None = None, client: Any = None):
@@ -49,7 +58,7 @@ class OpenRouterProvider:
         def chunks() -> Iterator[Any]:
             nonlocal received
             for chunk in response:
-                received = True
+                received = received or any(_has_output(c) for c in chunk.choices or ())
                 yield chunk
 
         try:
@@ -58,7 +67,7 @@ class OpenRouterProvider:
             if type(e) is not openai.APIError:
                 raise  # a connection or HTTP error: transient_errors() knows those
             # An error sent inside a 200 stream, e.g. the upstream model went down. Once
-            # chunks have arrived something was generated, at a cost nobody reported
+            # output has arrived something was generated, at a cost nobody reported
             raise embedded_error(
                 e.body or e.message, Usage(cost_usd=None if received else 0.0)
             ) from e

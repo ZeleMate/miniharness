@@ -2119,7 +2119,7 @@ from `agent.messages` afterwards.
 - **Reads are bounded** and only open regular files, so a huge file or a named pipe can't stall a run.
 - **Costs:** the list can't name every secret, so a dedicated workspace is still the real protection. An
   overwrite of a file above 10 MB is refused. The truncation note gives bytes, not characters. Replacing
-  a file breaks its hard links and drops extended attributes; its group is always kept, its
+  a file breaks its hard links and drops extended attributes, and needs a writable folder; its group is always kept, its
   owner only where the system allows it.
 
 ### D241. Tool arguments are checked against the schema before any policy runs

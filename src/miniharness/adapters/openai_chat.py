@@ -152,7 +152,10 @@ class OpenAIChatAdapter:
                         "type": "function",
                         "function": {
                             "name": tc.name,
-                            "arguments": json.dumps(tc.arguments),
+                            # Not every server accepts the non-object a model may have sent
+                            "arguments": json.dumps(
+                                tc.arguments if isinstance(tc.arguments, dict) else {}
+                            ),
                         },
                     }
                     for tc in m.tool_calls

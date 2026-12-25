@@ -73,8 +73,10 @@ def main() -> None:
                     print(f"\n  ⚙ {printable(line)}\n")
                 case ModelCalled(usage=usage, duration_s=secs) if usage is not None:
                     print(f"\n  ({usage.output_tokens} tokens, {secs:.1f}s)")
-                case RunFinished(state=state):
+                case RunFinished(state=state, answer=answer):
                     print(f"\n[{state}]")
+                    if state != "done":  # e.g. the budget ran out: say why
+                        print(printable(answer))
 
     total = tracker.total
     cost = "unknown" if total.cost_usd is None else f"${total.cost_usd:.6f}"

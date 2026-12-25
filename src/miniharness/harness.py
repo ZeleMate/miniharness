@@ -295,7 +295,7 @@ def _is_inside(path: Path, folder: Path) -> bool:
             return True
         # Same folder, other spelling: macOS and Windows ignore case, resolve() keeps it
         if folder.exists() and any(
-            p.exists() and p.samefile(folder) for p in place.parents
+            p.exists() and p.samefile(folder) for p in (place, *place.parents)
         ):
             return True
     return False

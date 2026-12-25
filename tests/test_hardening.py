@@ -79,6 +79,9 @@ def box(tmp_path):
         "sub/.env",
         "tls/server.pem",
         "id.key",
+        "id_rsa",
+        "id_ed25519_sk",
+        "cert.p12",
         ".git/config",
         "sub/.git/hooks/pre-commit",
         ".ssh/id_ed25519",
@@ -129,6 +132,7 @@ def test_the_env_example_and_lookalikes_stay_readable(box, tmp_path):
         "env",
         ".envoy",
         "app.environment",
+        "id_rsa.pub",
         "keyboard",
         ".gitignore",
     ):
@@ -272,6 +276,20 @@ def test_a_read_only_file_isnt_replaced(box, tmp_path):
 
     assert "read-only" in box.execute(call("write_file", path="ro.txt", content="y"))
     assert (tmp_path / "ro.txt").read_text() == "keep"
+
+
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0, reason="root can write")
+def test_a_file_in_a_read_only_folder_is_refused_with_a_reason(box, tmp_path):
+    folder = tmp_path / "ro"
+    folder.mkdir()
+    (folder / "f.txt").write_text("keep")
+    folder.chmod(0o555)
+    try:
+        out = box.execute(call("write_file", path="ro/f.txt", content="y"))
+    finally:
+        folder.chmod(0o755)
+
+    assert out == "Error: PermissionError: the folder of f.txt is read-only"
 
 
 # --- Arguments are checked before policies and tools ----------------------------
@@ -442,6 +460,10 @@ def openrouter(body, status=200):
 
 
 FAILED = json.dumps({"error": {"message": "upstream down"}})
+OPENING = json.dumps(
+    {"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}
+)
+THINKING = json.dumps({"choices": [{"index": 0, "delta": {"reasoning": "hm"}}]})
 CHUNK = json.dumps({"choices": [{"index": 0, "delta": {"content": "hi"}}]})
 
 
@@ -455,9 +477,11 @@ def test_an_upstream_failure_reported_as_a_200_is_free_and_says_why():
     ("body", "cost"),
     [
         (f"data: {FAILED}\n\n", 0.0),
+        (f"data: {OPENING}\n\ndata: {FAILED}\n\n", 0.0),
+        (f"data: {THINKING}\n\ndata: {FAILED}\n\n", None),
         (f"data: {CHUNK}\n\ndata: {FAILED}\n\n", None),
     ],
-    ids=["before any text", "after text"],
+    ids=["at once", "after an empty opening", "after reasoning", "after text"],
 )
 def test_an_error_inside_a_stream_is_malformed(body, cost):
     with pytest.raises(MalformedResponseError, match="upstream down") as e:
@@ -539,11 +563,13 @@ def test_a_malformed_anthropic_reply_is_priced_so_a_budget_allows_the_retry(stre
     assert stack.tracker.total.cost_usd == pytest.approx(2 * 0.00024)
 
 
-def test_arguments_that_arent_an_object_are_replayed_to_anthropic_as_one():
+def test_arguments_that_arent_an_object_are_replayed_as_one():
     message = Message("assistant", "", [ToolCall("1", "add", [1])])
     wire_message = AnthropicMessagesAdapter().to_wire([message], {})["messages"][0]
 
     assert wire_message["content"][0]["input"] == {}
+    [openai_message] = OpenAIChatAdapter().to_wire([message], {})["messages"]
+    assert openai_message["tool_calls"][0]["function"]["arguments"] == "{}"
 
 
 def test_an_error_inside_a_stream_falls_back():
@@ -584,8 +610,9 @@ def test_a_budget_that_cant_stop_anything_is_rejected(budget):
         build_stack(MockProvider(), budget=budget)
 
 
-def test_a_nan_cost_fails_closed():
-    guard = BudgetGuard(UsageTracker(MockProvider([reply(cost=float("nan"))])), 1.0)
+@pytest.mark.parametrize("cost", [float("nan"), float("inf"), -5.0])
+def test_an_unusable_cost_from_any_provider_fails_closed(cost):
+    guard = BudgetGuard(UsageTracker(MockProvider([reply(cost=cost)])), 1.0)
     guard.complete([], {})
     with pytest.raises(BudgetExceeded):
         guard.complete([], {})
@@ -731,8 +758,9 @@ def test_another_spelling_of_the_workspace_is_still_inside_it(tmp_path, exists):
         pytest.skip("case-sensitive file system")
     if not exists:
         (tmp_path / "ws").rmdir()
-    with pytest.raises(ValueError, match="inside the workspace"):
-        Harness(MockProvider(), workspace=tmp_path / "ws", cache=tmp_path / "WS" / "c")
+    for cache in (tmp_path / "WS" / "c", tmp_path / "WS"):
+        with pytest.raises(ValueError, match="inside the workspace"):
+            Harness(MockProvider(), workspace=tmp_path / "ws", cache=cache)
 
 
 @pytest.mark.parametrize("model_calls", [-1000, "0", True, None])
