@@ -9,7 +9,7 @@ requires-python = ">=3.13"
 dependencies = [
     "pip-audit==2.10.1",
     "semgrep==1.190.0",
-    "zizmor==1.33.0",
+    "zizmor==1.33.1",
 ]
 
 [tool.uv]
