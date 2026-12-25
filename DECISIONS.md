@@ -2045,3 +2045,14 @@ from `agent.messages` afterwards.
   worst case is a CI job that runs into its timeout.
 - **Chosen:** ignore it next to D232's, in the same two files, with a review date of 2027-01-23.
   **Revisit:** drop it once a Semgrep release allows `wcmatch>=13`.
+
+### D235. Semgrep 1.190.0 retires the `opentelemetry-api` exceptions
+**Status:** accepted
+- **Context:** Semgrep 1.190.0 moves its pin from `opentelemetry-api~=1.37.0` to `~=1.45.2`, which
+  has the fixes for CVE-2026-114603 (fixed in 1.45.1) and CVE-2026-126360 (fixed in 1.45.2).
+- **Chosen:** bump Semgrep and drop both ignores, in `ci-local.yml` and `.github/tools/osv-scanner.toml`,
+  as D226 planned. pip-audit without any ignores confirms neither is reported any more.
+- **Still ignored:** the five `mcp` advisories (D226, D227, D232) and the two `wcmatch` ones (D232,
+  D234). 1.190.0 still requires `mcp==1.29.0` and `wcmatch~=8.3`. Their review dates don't change.
+- **Dependabot** keeps ignoring `opentelemetry-*` in `.github/tools`: the new pin is as tight as the
+  old one, so an update to 1.46 wouldn't resolve either.
