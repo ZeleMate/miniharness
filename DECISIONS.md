@@ -1762,8 +1762,10 @@ from `agent.messages` afterwards.
   one, so a network error doesn't cost a `Harness` user or a team member the conversation so far. Files the
   dropped turn changed stay changed (rewinding them silently would be worse), and the model isn't told.
 - **Leaving an `iter_run()` loop early** counts as cutting the step short, so the agent can be stepped on or
-  started again. It isn't announced as a failure.
-- **What the event says:** the error's type and text, without URL query strings and user info, which can
+  started again. It isn't announced as a failure. It takes effect when the iterator is closed (D167).
+- **Retries aren't limited by `max_steps`:** a failed step gives its count back, so a caller that retries in a
+  loop needs its own limit. The budget still counts every call that was billed.
+- **What the event says:** the error's type and text, without what follows `?` or `#` in a URL and its user info, which can
   hold an API key. A failed tool call's output goes through the same filter. Any other secret in an error's
   text is still saved.
 - **`BaseException`, not `Exception`:** Ctrl-C ends a step like any error does, and it is re-raised.

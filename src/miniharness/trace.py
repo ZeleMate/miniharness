@@ -136,7 +136,9 @@ class _TraceBuilder:
         kind, agent, depth = r["event"], r.get("agent", ""), r.get("depth", 0)
         outside = r.get("agent") == ""  # no agent was running (old traces don't say)
         if kind == "RunStarted":
-            self._close(depth + 1)
+            # Sub-agents run one at a time (D216), so the last one is over. At the top,
+            # another agent may have an open run (see _find)
+            self._close(max(depth, 1))
             if (last := self._find(agent, depth)) is not None:
                 self._end(last)  # the same agent starts again: its last run is over
             self._start(agent, depth, r["task"])
@@ -185,14 +187,9 @@ class _TraceBuilder:
         started = _OpenRun(RunNode(agent=agent, depth=depth, task=task))
         parents = [o for o in self.open if o.run.depth < depth]
         if parents:
-            parent, still_open = parents[-1], [id(o.run) for o in self.open]
+            parent = parents[-1]
             # One that never ended was cut short by a kill; this run is the retry's
-            cut_short = [
-                r
-                for r in parent.pending
-                if r.state == "unfinished" and id(r) not in still_open
-            ]
-            self._orphan(parent, cut_short)
+            self._orphan(parent, [r for r in parent.pending if r.state == "unfinished"])
             parent.pending.append(started.run)
         else:
             self.trace.children.append(started.run)
@@ -230,7 +227,8 @@ class _TraceBuilder:
     def _orphan(self, parent: _OpenRun, runs: list[RunNode]) -> None:
         """Sub-runs whose tool call never came still have costs to report."""
         self.trace.children.extend(runs)
-        parent.pending = [r for r in parent.pending if r not in runs]
+        moved = {id(r) for r in runs}  # by identity: two runs can have equal fields
+        parent.pending = [r for r in parent.pending if id(r) not in moved]
 
 
 def _model_call(r: dict[str, Any]) -> ModelCallNode:

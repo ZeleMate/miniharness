@@ -8,9 +8,10 @@ _UNPRINTABLE = re.compile(
     r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
 )
 
-# `?key=...` after any path, and `user:password@` in a URL
-_QUERY = re.compile(r"\?[\w.~%\[\]-]+=[^\s'\"<>)]*")
-_USERINFO = re.compile(r"(?<=://)[^\s/@'\"]+@")
+# Everything after `?` or `#` in a URL or path, anything else like `?key=...`, and
+# `user:password@`. Greedy on purpose: losing some error text beats keeping a key.
+_QUERY = re.compile(r"(/[^\s?#/]*)[?#]\S+|\?[^\s=?]*=\S*")
+_USERINFO = re.compile(r"(?<=://)[^\s/]+@")
 
 
 def printable(text: str) -> str:
@@ -31,4 +32,4 @@ def describe_error(error: BaseException) -> str:
     """`Type: message` for traces, observers and the model, without the parts of a URL
     that can hold credentials: its query string and its user info (D250)."""
     text = f"{type(error).__name__}: {error}"
-    return _USERINFO.sub("...@", _QUERY.sub("?...", text))
+    return _USERINFO.sub("...@", _QUERY.sub(lambda m: f"{m[1] or ''}?...", text))

@@ -5,7 +5,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from miniharness import Agent, Harness, LLMResponse, Message, PlannerAgent, ToolCall
@@ -23,6 +23,7 @@ from miniharness.events import (
 from miniharness.observers import ConsolePrinter, JsonlTracer
 from miniharness.providers import MockProvider
 from miniharness.team import Team
+from miniharness.text import describe_error
 from miniharness.tools import (
     PolicyChain,
     ReadFile,
@@ -217,17 +218,38 @@ def test_a_run_that_cannot_start_is_not_announced():
     assert events == []
 
 
+def test_a_run_that_cannot_start_does_not_hide_why_the_last_one_failed():
+    class Picky(Agent):
+        def initial_messages(self, task):
+            if task == "bad":
+                raise TypeError("bad task")
+            return super().initial_messages(task)
+
+    bus, events = recorded()
+    agent = Picky(MockProvider([ValueError("net"), say("ok")]), events=bus)
+    with pytest.raises(ValueError, match="net"):
+        agent.run("one")
+    with pytest.raises(TypeError, match="bad task"):
+        agent.run("bad")
+
+    assert [e.error for e in events if isinstance(e, RunFailed)] == ["ValueError: net"]
+    assert isinstance(agent.failure, ValueError)
+    assert agent.run_to_end() == "ok"  # still the first run
+
+
 @pytest.mark.parametrize(
     ("message", "announced"),
     [
-        ("401 for url 'https://h/v1?key=SECRET'", "401 for url 'https://h/v1?...'"),
-        ("retries exceeded with url: /v1?key=SECRET)", None),
+        ("401 for url 'https://h/v1?key=SECRET'", "401 for url 'https://h/v1?..."),
+        (
+            "too many retries with url: /v1?key=SECRET)",
+            "too many retries with url: /v1?...",
+        ),
         ("GET https://me:SECRET@h/v1 failed", "GET https://...@h/v1 failed"),
-        ("Really? Yes: a=b", "Really? Yes: a=b"),
+        ("Really? Yes: a=b and/or c", "Really? Yes: a=b and/or c"),
     ],
 )
 def test_an_error_is_announced_without_the_keys_in_its_url(message, announced):
-    announced = announced or "retries exceeded with url: /v1?...)"
     bus, events = recorded()
     h = harness([tool("helper", task="x"), ValueError(message), say("ok")], events=bus)
     h.add_helper("helper", "Helps.")
@@ -393,6 +415,17 @@ def test_restoring_a_checkpoint_clears_the_failure():
     assert agent.failure is None
     with pytest.raises(RuntimeError, match="already running"):
         agent.start("y")
+
+
+@given(
+    st.sampled_from(["https://h", "https://h/v1", "/v1", "https://u:SECRET@h/", "h"]),
+    st.sampled_from(["?key=", "?", "?flag&key=", "?$top=1&key=", "?q='a')&k=", "#t="]),
+)
+def test_no_part_of_a_url_that_can_hold_a_key_is_kept(base, query):
+    assume((base, query) not in {("h", "?"), ("h", "#t=")})  # not recognisably a URL
+    for secret in ("SECRET", "p@SECRET", "a/SECRET?SECRET"):
+        assert "SECRET" not in describe_error(ValueError(f"at {base}{query}{secret} x"))
+    assert "SECRET" not in describe_error(ValueError("https://u:p@SECRET@h/"))
 
 
 def test_a_failed_run_keeps_its_checkpoint_and_resumes(tmp_path):
@@ -631,17 +664,18 @@ def test_another_agent_resumed_in_the_same_trace_is_its_own_run():
     ]
 
 
-def test_a_sub_run_cut_short_by_a_kill_stays_out_of_the_retried_call():
+@pytest.mark.parametrize("retried", ["sub", "other"])
+def test_a_sub_run_cut_short_by_a_kill_stays_out_of_the_retried_call(retried):
     records = [
         started("main"),
-        started("sub", 1),  # killed here; the resumed process runs the call again
-        started("sub", 1),
-        finished("sub", 1),
+        started("sub", 1),  # killed here; the resumed process runs the turn again
+        started(retried, 1),
+        finished(retried, 1),
         called_tool("main"),
     ]
 
     assert [outline(c) for c in build_trace(records).children] == [
-        ("main:unfinished", [("helper", [("sub:done", [])])]),
+        ("main:unfinished", [("helper", [(f"{retried}:done", [])])]),
         ("sub:unfinished", []),
     ]
 

@@ -124,14 +124,20 @@ class Agent:
         # A failed run may be abandoned; a healthy one must not be by accident (D250)
         if self.running and self.failure is None:
             raise RuntimeError(f"Agent is already running ({self.state.name})")
-        with agent_scope(self.name), self._or_undo(self._position()):
-            self.messages = self.initial_messages(task)
-            self.failure = None
-            self._before_turn = None
-            self.model_calls = 0
-            first = self.first_state()  # may raise: before the run is announced
-            self.events.emit(RunStarted(task))
-            self._transition(first)
+        before = self._position()
+        with agent_scope(self.name):
+            try:
+                self.messages = self.initial_messages(task)
+                self.model_calls = 0
+                first = self.first_state()
+            except BaseException:  # not announced yet, so it's no RunFailed either
+                self._go_back(before)
+                raise
+            with self._or_undo(before):
+                self.failure = None
+                self._before_turn = None
+                self.events.emit(RunStarted(task))
+                self._transition(first)
         return self.state
 
     def follow_up(self, text: str) -> AgentState:
@@ -240,7 +246,9 @@ class Agent:
 
         Yields every event the bus delivers during the run (including sub-agents'),
         in order, as soon as the agent pauses. Stopping early (`break`) leaves the
-        agent at the start of the step it was in, so `step()` can carry on later.
+        agent at the start of the step it was in, so `step()` can carry on later, or
+        `start()` can begin another run. That happens when the iterator is closed: if
+        you keep it in a variable, use `contextlib.closing()`.
         """
         return self._iter_events(lambda: self.start(task))
 

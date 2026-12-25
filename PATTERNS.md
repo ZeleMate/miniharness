@@ -216,6 +216,8 @@ When you fill in a note, these questions are a good guide:
   know who's listening or whether anyone is.
 - **The key property:** subjects don't depend on observers. A broken observer can't break
   the run (DECISIONS.md D95), and an observer can't veto anything (D104).
+- **Bad news is an event too:** `RunFailed` tells observers that a step raised (D250). The caller still
+  gets the exception, because an observer can't handle it.
 - **Observer vs Proxy:** both can sit next to a provider. A proxy runs *before* the call and
   can stop it. An observer hears *after* and can only react.
 - **Patterns compose:** stage 9's lifecycle makes this easy, because every transition already
@@ -303,6 +305,8 @@ When you fill in a note, these questions are a good guide:
   Plain methods on nodes are the opposite. Choose based on which one will grow.
 - **Why a tree:** a five-line throwaway visitor can show which layer of a delegated run invented a
   wrong fact: the tool, the sub-agent or the parent. See DECISIONS.md D146.
+- **Building the tree** is separate from visiting it. The builder copes with traces that miss a run's start
+  or end (D252), so no visitor has to.
 - **Try it:** write a `SlowestCalls` visitor that lists the three slowest model calls with their agent.
   Did you touch any node class?
 - **Your notes:**
