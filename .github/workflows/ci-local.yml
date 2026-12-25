@@ -33,11 +33,16 @@ jobs:
       - name: Lockfiles match their pyproject.toml
         run: |
           uv lock --check
+          uv lock --check --project ci
           uv lock --check --project .github/tools
       - name: Known vulnerabilities in the app and dev dependencies (no exceptions)
         run: |
           uv export --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/app.txt"
-          uv run --no-build --project .github/tools pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/app.txt"
+          uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/app.txt"
+      - name: Known vulnerabilities in the template's Copier lock (no exceptions)
+        run: |
+          uv export --project .github/tools --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/copier.txt"
+          uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/copier.txt"
       # The CI tools only. Semgrep pins mcp exactly, so it can't be upgraded until
       # Semgrep moves. All are in code `semgrep scan` never runs: MCP's HTTP server,
       # server auth and client. Semgrep also caps wcmatch at ~=8.3
@@ -47,8 +52,8 @@ jobs:
       # D226, D227, D232, D234, D235).
       - name: Known vulnerabilities in the CI tools
         run: |
-          uv export --project .github/tools --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/tools.txt"
-          uv run --no-build --project .github/tools pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/tools.txt" \
+          uv export --project ci --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/tools.txt"
+          uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/tools.txt" \
             --ignore-vuln CVE-2026-59951 \
             --ignore-vuln CVE-2026-116684 \
             --ignore-vuln CVE-2026-116685 \
@@ -75,7 +80,7 @@ jobs:
           # Eio's portable backend avoids it.
           EIO_BACKEND: posix
         run: >-
-          uv run --no-build --project .github/tools semgrep scan
+          uv run --no-build --project ci semgrep scan
           --config p/python --config p/security-audit --config p/secrets
           --metrics=off --disable-version-check --error .
 

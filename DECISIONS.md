@@ -1892,7 +1892,7 @@ from `agent.messages` afterwards.
   code, with room to spare so one refactor doesn't go red.
 
 ### D225. The CI tools have their own lockfile in `.github/tools`
-**Status:** accepted
+**Status:** accepted; the tools moved to `ci/` in D236
 - **Context:** Semgrep, pip-audit and zizmor first went into a `security` dependency group of the
   app. uv resolves every group together, and Semgrep pins `opentelemetry-api~=1.37.0`, so the app's
   own copy (via `anthropic`) gets quietly pulled down to 1.37.0, which has a CVE.
@@ -2056,3 +2056,19 @@ from `agent.messages` afterwards.
   D234). 1.190.0 still requires `mcp==1.29.0` and `wcmatch~=8.3`. Their review dates don't change.
 - **Dependabot** keeps ignoring `opentelemetry-*` in `.github/tools`: the new pin is as tight as the
   old one, so an update to 1.46 wouldn't resolve either.
+
+### D236. This repo's CI tools move from `.github/tools` to `ci/`
+**Status:** accepted
+- **Context:** Dependabot never opened a PR for `.github/tools`. It resolved each update, then GitHub
+  refused the PR with "The request contains invalid or unauthorized changes". Under `.github/`,
+  Dependabot accepts changes from only a few ecosystems, mainly `github-actions`, and no setting
+  changes that (GitHub Support's answer, quoted in dependabot/dependabot-core#15721). Another uv
+  project there got its PRs back by moving its lockfile out.
+- **Options:** move only this repo's tools · move the whole folder, Copier included (the template's
+  scripts and later updates expect `.github/tools`) · stay and bump by hand.
+- **Chosen:** Semgrep, pip-audit, zizmor and `osv-scanner.toml` move to `ci/`. `.github/tools` goes
+  back to the template's version, Copier only. No locked version changes.
+- **Also:** Dependabot ignores `wcmatch` in `ci/`, next to `mcp` and `opentelemetry-*`. Semgrep caps
+  it, so its security update could never resolve (D234).
+- **Cost:** a third lockfile, and Copier's updates are still refused until the template moves its
+  folder too.

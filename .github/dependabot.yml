@@ -10,13 +10,6 @@ updates:
     groups:
       ci-tools:
         patterns: ["*"]
-    # semgrep==1.190.0 pins these (opentelemetry-* ~=1.45.2 / ~=0.66b2, mcp==1.29.0), so an
-    # update past the pins doesn't resolve and its job fails. mcp's CVEs are accepted in
-    # ci-local.yml's CI-tools audit (DECISIONS.md D226, D227, D232, D235). A Semgrep bump
-    # re-locks them; drop an entry once Semgrep stops pinning it.
-    ignore:
-      - dependency-name: "opentelemetry-*"
-      - dependency-name: "mcp"
     commit-message:
       prefix: ci
 
@@ -40,6 +33,29 @@ updates:
       # A major central release needs caller edits, so it arrives with a template update.
       - dependency-name: "ZeleMate/workflows*"
         update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: ci
+
+  # This repo's own CI tools (ci/uv.lock). Not under .github/, where Dependabot can't
+  # open uv PRs (DECISIONS.md D236).
+  - package-ecosystem: uv
+    directory: /ci
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      ci-tools:
+        patterns: ["*"]
+    # semgrep==1.190.0 pins these (opentelemetry-* ~=1.45.2 / ~=0.66b2, mcp==1.29.0,
+    # wcmatch~=8.3), so an update past the pins doesn't resolve and its job fails. The CVEs
+    # of mcp and wcmatch are accepted in ci-local.yml's CI-tools audit (DECISIONS.md D226,
+    # D227, D232, D234, D235). A Semgrep bump re-locks them; drop an entry once Semgrep
+    # stops pinning it.
+    ignore:
+      - dependency-name: "opentelemetry-*"
+      - dependency-name: "mcp"
+      - dependency-name: "wcmatch"
     commit-message:
       prefix: ci
 

@@ -1,19 +1,16 @@
-# CI-only tools, locked apart from the app. Sharing uv.lock with miniharness let
-# Semgrep's exact pins pull the app's own dependencies down (DECISIONS.md D225).
-# Run them with `uv run --project .github/tools <tool>`.
+# Copier, for template-update.yml, locked with hashes apart from the app (uv.lock next to this file).
+# The tools CI itself runs (pre-commit, diff-cover, Semgrep) are locked in ZeleMate/workflows.
+# `uvx tool@version` would pin the tool but resolve its dependencies fresh on every
+# run; a lockfile pins all of them. Run with `uv run --no-build --project .github/tools <tool>`.
 [project]
-name = "miniharness-ci-tools"
+name = "ci-tools"
 version = "0"
 requires-python = ">=3.13"
 dependencies = [
     "copier>=9.19",
-    "pip-audit==2.10.1",
-    "semgrep==1.190.0",
-    "zizmor==1.33.0",
 ]
 
 [tool.uv]
 package = false
-python-preference = "only-managed"
-# Same 7-day supply-chain cooldown as the app (see the root pyproject.toml).
+# Same 7-day supply-chain cooldown as the app's dependencies.
 exclude-newer = "7 days"
