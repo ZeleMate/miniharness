@@ -25,6 +25,12 @@ That works because tools run one at a time. With concurrent tools, two sub-runs 
 interleave and pair up wrongly. Robust pairing would need each nested run to carry the id of the tool call
 that started it. It's another decision that quietly depends on D39.
 
+Real traces also have holes. A killed process never says its run ended, and a run resumed from a checkpoint
+(chapter 11) never says it started. Every event carries its agent's name and depth, so the builder doesn't
+have to trust that starts and ends come in pairs (D252): an event at some depth closes every deeper run, and
+one without an open run starts a run called `(resumed)`. A sub-run whose tool call never came moves to the
+top level, because its cost is real either way. A `failed` run stays open, since its step may be retried.
+
 The builder reads the *saved records* (the JSONL format), not live event objects (D147). One input format
 covers files and, later, live streams. The consequence: the tracer's field names are now a contract, and
 renaming one breaks old traces.

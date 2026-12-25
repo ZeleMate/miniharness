@@ -16,7 +16,15 @@ from miniharness.tools.policy import (
     Verdict,
     default_policy,
 )
-from miniharness.tools.toolbox import Toolbox, ToolMark, ToolSet, execute_all
+from miniharness.tools.toolbox import (
+    BatchToolSet,
+    RewindableToolSet,
+    Toolbox,
+    ToolMark,
+    ToolSet,
+    can_rewind,
+    execute_all,
+)
 from miniharness.tools.view import ToolboxView
 
 
@@ -34,6 +42,7 @@ __all__ = [
     "AllowReadOnly",
     "AllowTools",
     "AskBeforeSideEffects",
+    "BatchToolSet",
     "CurrentTime",
     "Decision",
     "DenyTools",
@@ -43,6 +52,7 @@ __all__ = [
     "Policy",
     "PolicyChain",
     "ReadFile",
+    "RewindableToolSet",
     "Tool",
     "ToolCommand",
     "ToolMark",
@@ -52,6 +62,7 @@ __all__ = [
     "ToolboxView",
     "Verdict",
     "WriteFile",
+    "can_rewind",
     "default_policy",
     "default_tools",
     "execute_all",

@@ -76,7 +76,7 @@ class RunNode:
     depth: int
     task: str
     state: str = (
-        "unfinished"  # "done" / "stopped", or unfinished if the trace ends early
+        "unfinished"  # "done" / "stopped" / "failed", or the trace ends before it says
     )
     answer: str = ""
     children: list[ModelCallNode | ToolCallNode | MessageNode] = field(
@@ -98,70 +98,166 @@ class Trace:
 # --- Building the tree from event records ----------------------------------------------
 
 
+RESUMED = "(resumed)"  # the task of a run whose RunStarted isn't in the trace
+
+
 def build_trace(records: Iterable[dict[str, Any]]) -> Trace:
-    """Rebuild the tree from event records (the JSONL tracer's format).
+    """Rebuild the tree from event records (the JSONL tracer's format)."""
+    builder = _TraceBuilder()
+    for record in records:
+        builder.add(record)
+    return builder.finish()
+
+
+@dataclass
+class _OpenRun:
+    run: RunNode
+    pending: list[RunNode] = field(default_factory=list)  # wait for their tool call
+
+
+class _TraceBuilder:
+    """The runs that are open at this point in the trace, outermost first.
 
     Nested events arrive in post-order (DECISIONS.md D132): a sub-agent's whole
     run comes *before* the ToolCalled of the tool that started it. So a run
     that starts deeper than the open one is held as pending and attached to
     the open run's next tool call.
-    """
-    trace = Trace()
-    open_runs: list[RunNode] = []
-    pending: list[
-        list[RunNode]
-    ] = []  # sub-runs waiting for their tool call, per open run
 
-    for r in records:
-        kind = r["event"]
+    A trace can miss a run's end (the process was killed) or its start (it was
+    resumed from a checkpoint, D116). `depth` tells both apart from nesting, so
+    neither shifts later events to the wrong run (D252).
+    """
+
+    def __init__(self) -> None:
+        self.trace = Trace()
+        self.open: list[_OpenRun] = []
+
+    def add(self, r: dict[str, Any]) -> None:
+        kind, agent, depth = r["event"], r.get("agent", ""), r.get("depth", 0)
+        outside = r.get("agent") == ""  # no agent was running (old traces don't say)
         if kind == "RunStarted":
-            run = RunNode(
-                agent=r.get("agent", ""), depth=r.get("depth", 0), task=r["task"]
-            )
-            if open_runs and run.depth > open_runs[-1].depth:
-                pending[-1].append(run)
-            else:
-                trace.children.append(run)
-            open_runs.append(run)
-            pending.append([])
-        elif kind == "ModelCalled" and open_runs:
-            usage = r.get("usage") or {}
-            open_runs[-1].children.append(
-                ModelCallNode(
-                    agent=r.get("agent", ""),
-                    model=r["model"],
-                    stop_reason=r["stop_reason"],
-                    tool_calls=r["tool_calls"],
-                    input_tokens=usage.get("input_tokens", 0),
-                    output_tokens=usage.get("output_tokens", 0),
-                    cost_usd=usage.get("cost_usd"),
-                    duration_s=r["duration_s"],
-                )
-            )
-        elif kind == "ToolCalled":
-            decision = r.get("decision") or {}
-            node = ToolCallNode(
-                agent=r.get("agent", ""),
-                name=r["call"]["name"],
-                arguments=r["call"]["arguments"],
-                output=r["output"],
-                verdict=decision.get("verdict"),
-                policy=decision.get("policy"),
-                failed=r.get("failed", False),
-            )
-            if open_runs:
-                node.children, pending[-1] = pending[-1], []
-                open_runs[-1].children.append(node)
+            self._close(depth + 1)
+            if (last := self._find(agent, depth)) is not None:
+                self._end(last)  # the same agent starts again: its last run is over
+            self._start(agent, depth, r["task"])
         elif kind == "MessageRouted":
             message = MessageNode(r["sender"], r["to"], r["text"])
-            (open_runs[-1].children if open_runs else trace.children).append(message)
-        elif kind == "RunFinished" and open_runs:
-            run = open_runs.pop()
-            pending.pop()
-            run.state, run.answer = r["state"], r["answer"]
+            if not outside:
+                self._close(depth + 1)
+            if self.open and not outside:
+                self.open[-1].run.children.append(message)
+            else:
+                self.trace.children.append(message)
+        elif kind == "ToolCalled" and outside:
+            # From a thread that lost the agent's scope (D220), or someone used the
+            # toolbox directly. After a failure, assume the second.
+            if self.open and self.open[-1].run.state != "failed":
+                self.open[-1].run.children.append(_tool_call(r))
+        elif kind in ("ModelCalled", "ToolCalled", "RunFinished", "RunFailed"):
+            self._close(depth + 1)  # deeper runs are over, whether they said so or not
+            current = self._current(agent, depth)
+            if kind == "ModelCalled":
+                current.run.children.append(_model_call(r))
+            elif kind == "ToolCalled":
+                node = _tool_call(r)
+                node.children, current.pending = current.pending, []
+                current.run.children.append(node)
+            else:
+                finished = kind == "RunFinished"
+                current.run.state = r["state"] if finished else "failed"
+                current.run.answer = r["answer"] if finished else r["error"]
+                if finished:
+                    self._end(current)
+                else:
+                    # The step can be retried, so the run stays open. Its interrupted
+                    # sub-runs must not end up under the retry's first tool call
+                    self._orphan(current, current.pending)
         # StateChanged is left out of the tree: the runs and calls already tell the story
 
-    return trace
+    def finish(self) -> Trace:
+        self._close(0)
+        return self.trace
+
+    def _start(self, agent: str, depth: int, task: str) -> _OpenRun:
+        if depth > 0 and not self.open:
+            # Its parent was resumed; the parent's own events will tell its name
+            self._start("", depth - 1, RESUMED)
+        started = _OpenRun(RunNode(agent=agent, depth=depth, task=task))
+        parents = [o for o in self.open if o.run.depth < depth]
+        if parents:
+            parent, still_open = parents[-1], [id(o.run) for o in self.open]
+            # One that never ended was cut short by a kill; this run is the retry's
+            cut_short = [
+                r
+                for r in parent.pending
+                if r.state == "unfinished" and id(r) not in still_open
+            ]
+            self._orphan(parent, cut_short)
+            parent.pending.append(started.run)
+        else:
+            self.trace.children.append(started.run)
+        self.open.append(started)
+        return started
+
+    def _find(self, agent: str, depth: int) -> _OpenRun | None:
+        """The agent's open run at `depth`. Usually the innermost one, but another agent
+        can run in between, e.g. in the body of a `for event in agent.iter_run()` loop."""
+        for candidate in reversed(self.open):
+            name = candidate.run.agent
+            if candidate.run.depth == depth and (name == agent or not name):
+                return candidate
+        return None
+
+    def _current(self, agent: str, depth: int) -> _OpenRun:
+        """The open run an event belongs to."""
+        current = self._find(agent, depth) or self._start(agent, depth, RESUMED)
+        # Deeper runs are closed by now, so it can move to the end: it's the active one
+        self.open = [o for o in self.open if o is not current] + [current]
+        current.run.agent = agent
+        if current.run.state == "failed":
+            current.run.state, current.run.answer = "unfinished", ""  # retried
+        return current
+
+    def _close(self, depth: int) -> None:
+        """Close every open run at `depth` or deeper."""
+        while self.open and self.open[-1].run.depth >= depth:
+            self._end(self.open[-1])
+
+    def _end(self, run: _OpenRun) -> None:
+        self.open = [o for o in self.open if o is not run]
+        self._orphan(run, run.pending)
+
+    def _orphan(self, parent: _OpenRun, runs: list[RunNode]) -> None:
+        """Sub-runs whose tool call never came still have costs to report."""
+        self.trace.children.extend(runs)
+        parent.pending = [r for r in parent.pending if r not in runs]
+
+
+def _model_call(r: dict[str, Any]) -> ModelCallNode:
+    usage = r.get("usage") or {}
+    return ModelCallNode(
+        agent=r.get("agent", ""),
+        model=r["model"],
+        stop_reason=r["stop_reason"],
+        tool_calls=r["tool_calls"],
+        input_tokens=usage.get("input_tokens", 0),
+        output_tokens=usage.get("output_tokens", 0),
+        cost_usd=usage.get("cost_usd"),
+        duration_s=r["duration_s"],
+    )
+
+
+def _tool_call(r: dict[str, Any]) -> ToolCallNode:
+    decision = r.get("decision") or {}
+    return ToolCallNode(
+        agent=r.get("agent", ""),
+        name=r["call"]["name"],
+        arguments=r["call"]["arguments"],
+        output=r["output"],
+        verdict=decision.get("verdict"),
+        policy=decision.get("policy"),
+        failed=r.get("failed", False),
+    )
 
 
 def load_trace(path: Path | str) -> Trace:
@@ -353,8 +449,9 @@ _PAGE = """<!doctype html>
   .meta {{ color:var(--muted); font-size:12px; }}
   .model, .tool, .message, .answer {{ margin:4px 0; }}
   .tool pre {{ margin:2px 0 0; white-space:pre-wrap; color:var(--muted); max-height:12em; overflow:auto; }}
-  .denied code, .failed code {{ color:var(--deny); }}
+  .denied > code, .tool.failed > code {{ color:var(--deny); }}
   .answer {{ color:var(--ok); }}
+  .run.failed > .answer {{ color:var(--deny); }}
   .summary {{ border:1px solid var(--line); padding:8px; overflow-x:auto; }}
 </style></head>
 <body><h1>{title}</h1>

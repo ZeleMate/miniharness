@@ -1,4 +1,4 @@
-"""Make untrusted text safe to show in a terminal."""
+"""Make untrusted text safe to show in a terminal, and error text safe to keep."""
 
 import re
 
@@ -7,6 +7,10 @@ import re
 _UNPRINTABLE = re.compile(
     r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
 )
+
+# `?key=...` after any path, and `user:password@` in a URL
+_QUERY = re.compile(r"\?[\w.~%\[\]-]+=[^\s'\"<>)]*")
+_USERINFO = re.compile(r"(?<=://)[^\s/@'\"]+@")
 
 
 def printable(text: str) -> str:
@@ -21,3 +25,10 @@ def printable(text: str) -> str:
         lambda m: m.group().encode("unicode_escape").decode("ascii"),
         text.replace("\r", ""),
     )
+
+
+def describe_error(error: BaseException) -> str:
+    """`Type: message` for traces, observers and the model, without the parts of a URL
+    that can hold credentials: its query string and its user info (D250)."""
+    text = f"{type(error).__name__}: {error}"
+    return _USERINFO.sub("...@", _QUERY.sub("?...", text))

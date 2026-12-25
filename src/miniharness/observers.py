@@ -12,6 +12,7 @@ from miniharness.events import (
     Event,
     MessageRouted,
     ModelCalled,
+    RunFailed,
     RunFinished,
     RunStarted,
     StateChanged,
@@ -20,6 +21,7 @@ from miniharness.events import (
 )
 from miniharness.storage import append_private
 from miniharness.text import printable
+from miniharness.types import Usage
 
 
 class ConsolePrinter:
@@ -65,6 +67,8 @@ class ConsolePrinter:
                 self._print(f"{indent}── {sender} → {to}: {_shorten(text, 100)}")
             case RunFinished():
                 pass  # the caller prints the answer
+            case RunFailed(error=error):
+                self._print(f"{indent}[failed] {_shorten(error)}")
 
     def _print(self, text: str) -> None:
         # One event, one line: a newline in, say, a tool name can't start a fake one
@@ -82,6 +86,8 @@ class JsonlTracer:
     def __init__(self, path: Path | str, tokens: bool = False):
         self.path = Path(path)
         self.tokens = tokens
+        # Now, not at the first event: there a failure would only be a warning (D95)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.started = time.monotonic()
 
     def __call__(self, event: Event) -> None:
@@ -102,7 +108,7 @@ def _json_default(value: Any) -> Any:
     return repr(value)
 
 
-def _usage(usage) -> str:
+def _usage(usage: Usage | None) -> str:
     if usage is None:
         return ""
     cost = "" if usage.cost_usd is None else f", ${usage.cost_usd:.6f}"

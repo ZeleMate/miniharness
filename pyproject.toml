@@ -57,9 +57,7 @@ extend-ignore = [
 [tool.mypy]
 files = ["src"]
 mypy_path = "src"
-check_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
+strict = true
 
 [tool.coverage.run]
 source = ["miniharness"]

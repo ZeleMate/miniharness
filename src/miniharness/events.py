@@ -90,6 +90,18 @@ class RunFinished:
     depth: int = 0
 
 
+@dataclass(frozen=True)
+class RunFailed:
+    """An unexpected error ended a step. It is raised to the caller as well.
+
+    The run isn't over: `step()` tries the same step again, `start()` gives up on it.
+    """
+
+    error: str  # "ValueError: ...": text, so a trace can hold it
+    agent: str = ""
+    depth: int = 0
+
+
 Event = (
     RunStarted
     | StateChanged
@@ -98,6 +110,7 @@ Event = (
     | ToolCalled
     | MessageRouted
     | RunFinished
+    | RunFailed
 )
 Handler = Callable[[Event], None]
 

@@ -1,8 +1,9 @@
 """The Strategy interface: anything that can turn a conversation into a reply."""
 
-from typing import Protocol
+from collections.abc import Iterator
+from typing import Protocol, TypeGuard
 
-from miniharness.types import LLMResponse, Message, ToolSpec
+from miniharness.types import LLMResponse, Message, StreamChunk, ToolSpec
 
 
 class Provider(Protocol):
@@ -13,3 +14,16 @@ class Provider(Protocol):
     def complete(
         self, messages: list[Message], tools: dict[str, ToolSpec]
     ) -> LLMResponse: ...
+
+
+class StreamingProvider(Provider, Protocol):
+    """Optional: a provider that can also stream its reply (DECISIONS.md D157, D253)."""
+
+    def stream(
+        self, messages: list[Message], tools: dict[str, ToolSpec]
+    ) -> Iterator[StreamChunk]: ...
+
+
+def can_stream(provider: Provider) -> TypeGuard[StreamingProvider]:
+    # getattr, not isinstance: that would miss a proxy that delegates via `__getattr__`
+    return callable(getattr(provider, "stream", None))

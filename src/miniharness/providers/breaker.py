@@ -44,10 +44,10 @@ class Closed(_State):
     def __init__(self) -> None:
         self.failures = 0
 
-    def succeeded(self, breaker):
+    def succeeded(self, breaker: "CircuitBreaker") -> None:
         self.failures = 0
 
-    def failed(self, breaker):
+    def failed(self, breaker: "CircuitBreaker") -> None:
         self.failures += 1
         if self.failures >= breaker.threshold:
             breaker.transition(Open(breaker.clock()))
@@ -61,7 +61,7 @@ class Open(_State):
     def __init__(self, opened_at: float):
         self.opened_at = opened_at
 
-    def admit(self, breaker):
+    def admit(self, breaker: "CircuitBreaker") -> None:
         waited = breaker.clock() - self.opened_at
         if waited < breaker.cooldown_s:
             raise CircuitOpenError(
@@ -76,10 +76,10 @@ class HalfOpen(_State):
 
     name = "half_open"
 
-    def succeeded(self, breaker):
+    def succeeded(self, breaker: "CircuitBreaker") -> None:
         breaker.transition(Closed())
 
-    def failed(self, breaker):
+    def failed(self, breaker: "CircuitBreaker") -> None:
         breaker.transition(Open(breaker.clock()))
 
 

@@ -105,8 +105,7 @@ possible (D118): pause, save, exit, and resume when someone answers.
 code that has to see through proxies (D73), and events that carry live mutable objects (D100).
 
 **The rest.** No Abstract Factory (D14), a plain-string prompt that can't carry a cache breakpoint (D25), a
-hardcoded price table (D52), `max_steps` raising instead of stopping (D90), and no event for unexpected
-errors (D101).
+hardcoded price table (D52), and `max_steps` raising instead of stopping (D90).
 
 ## Where to go next
 

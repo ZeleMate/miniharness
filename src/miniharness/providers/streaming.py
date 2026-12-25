@@ -6,7 +6,7 @@
 
 from collections.abc import Iterable, Iterator
 
-from miniharness.providers.base import Provider
+from miniharness.providers.base import Provider, can_stream
 from miniharness.types import (
     Completed,
     LLMResponse,
@@ -34,11 +34,10 @@ def stream_from(
 
     A generator, so nothing is called until the first chunk is asked for.
     """
-    stream = getattr(provider, "stream", None)
-    if stream is None:
-        yield from as_stream(provider.complete(messages, tools))
+    if can_stream(provider):
+        yield from provider.stream(messages, tools)
     else:
-        yield from stream(messages, tools)
+        yield from as_stream(provider.complete(messages, tools))
 
 
 def collect(chunks: Iterable[StreamChunk]) -> LLMResponse:

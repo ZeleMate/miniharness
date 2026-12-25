@@ -143,6 +143,8 @@ class Harness:
 
         self.checkpoint_path = Path(checkpoint) if checkpoint is not None else None
         if self.checkpoint_path is not None:
+            # A missing folder would only show up as a warning per autosave (D95)
+            self.checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
             self.events.subscribe(self._autosave)
 
     # --- the simple API ------------------------------------------------------------
@@ -154,9 +156,7 @@ class Harness:
     def follow_up(self, text: str) -> str:
         """Continue the finished conversation with another message."""
         self.agent.follow_up(text)
-        while not self.agent.done:
-            self.agent.step()
-        return self.agent.answer
+        return self.agent.run_to_end()
 
     def stream(self, task: str) -> Iterator[Event]:
         """`for event in h.stream(task)`: the run's events, tokens included, as they happen.
@@ -177,12 +177,12 @@ class Harness:
         saved = self.saved_run
         if saved is None:
             raise RuntimeError("Nothing to resume: no unfinished run is saved")
-        self.agent.restore(
-            saved, files=False
-        )  # a new process: its Toolbox history is gone
-        while not self.agent.done:
-            self.agent.step()
-        return self.agent.answer
+        # After an error in this process the agent is still at the saved step, and it
+        # also knows its last finished turn, which a checkpoint doesn't
+        if self.agent.failure is None:
+            # A new process: its Toolbox history is gone
+            self.agent.restore(saved, files=False)
+        return self.agent.run_to_end()
 
     @property
     def saved_run(self) -> Checkpoint | None:

@@ -664,7 +664,7 @@ passes `client=` through as a kwarg, so tests still inject fakes.
   Method decides *how* it's done.
 
 ### D90. Exceeding `max_steps` still raises `RuntimeError`
-**Status:** open
+**Status:** open (since D250 the agent can be used again afterwards)
 - A `Stopped("max_steps")` state would be more consistent with budget stops, but it changes
   what callers see (a returned string instead of an exception). The refactor kept behavior
   identical, so the existing tests pass unchanged.
@@ -735,7 +735,7 @@ from `agent.messages` afterwards.
   Copying on emit would be safer but costs a copy per event.
 
 ### D101. No event for unexpected errors
-**Status:** open
+**Status:** superseded by D250 (`RunFailed`)
 - If a provider raises something that isn't `StopRun` (e.g. the `max_steps` `RuntimeError`,
   D90), the run aborts and observers never see `RunFinished`. A `RunFailed(error)` event
   emitted from `run()` would close the gap.
@@ -1199,8 +1199,8 @@ from `agent.messages` afterwards.
 ### D167. `iter_run()` is lazy, and breaking out leaves the agent at the start of the interrupted step
 **Status:** accepted
 - Nothing starts until the first `next()`. A `break` mid-stream closes the step generator, which closes
-  the provider stream (and its HTTP connection, via the providers' `finally`). The model call is
-  counted, nothing is appended, and the state is still `thinking`, so `step()` thinks again from the
+  the provider stream (and its HTTP connection, via the providers' `finally`). The model call isn't
+  counted toward `max_steps` (it was, before D250), nothing is appended, and the state is still `thinking`, so `step()` thinks again from the
   same point (tested).
 - **Cleanup timing:** after a `break`, CPython closes the generator immediately by reference counting.
   `examples/stream.py` uses `contextlib.closing()` to make that explicit and portable.
@@ -1228,7 +1228,7 @@ from `agent.messages` afterwards.
 - **D99 (synchronous delivery):** still synchronous. Pull adds natural backpressure: the agent only
   advances when the consumer asks for the next event.
 - **D101 (no `RunFailed`):** a pull consumer gets the exception directly from its `for` loop, which is
-  better than push, where observers never hear about it. The bus still has no `RunFailed`.
+  better than push, where observers never hear about it. (Since D250 the bus has `RunFailed` too.)
 - **D100 (live objects):** `iter_run()` yields the same objects observers get.
 - **D39 (sequential tools):** `ActingOnTools` doesn't yield between tools. With concurrent tools, the
   pull view would need a merge point.
@@ -1744,6 +1744,75 @@ from `agent.messages` afterwards.
 
 ---
 
+### D250. A step that raises emits `RunFailed`, and the agent can start again
+**Status:** accepted; closes D101
+- **Failure mode:** any exception (a network error, `max_steps`) left the agent in `Thinking` for good. The
+  next `run()` raised "already running", so one failed call made a `Harness` unusable, and observers never
+  heard that the run had ended.
+- **Options:** a terminal `Failed` state (consistent with `Stopped`, but the failed step can't be retried
+  and autosave would have to special-case it) · swallow the error into the answer (changes what callers
+  see, D90) · keep the state, remember the error and announce it.
+- **Chosen:** the last one. The exception still reaches the caller. The agent goes back to how it was before
+  the step (state, messages and model-call count), so `step()`, `run_to_end()` or `Harness.resume()` retries
+  it, while `start()` is allowed to give up on it (`agent.failure` is set). A *healthy* unfinished run still
+  refuses `start()`.
+- **Why undo the messages too:** if `finish()` raises, the reply is already in the conversation. A retry
+  would then ask the model to answer its own answer, which some providers reject.
+- **Follow-ups:** `follow_up()` after a failed follow-up drops that turn and continues from the last finished
+  one, so a network error doesn't cost a `Harness` user or a team member the conversation so far. Files the
+  dropped turn changed stay changed (rewinding them silently would be worse), and the model isn't told.
+- **Leaving an `iter_run()` loop early** counts as cutting the step short, so the agent can be stepped on or
+  started again. It isn't announced as a failure.
+- **What the event says:** the error's type and text, without URL query strings and user info, which can
+  hold an API key. A failed tool call's output goes through the same filter. Any other secret in an error's
+  text is still saved.
+- **`BaseException`, not `Exception`:** Ctrl-C ends a step like any error does, and it is re-raised.
+- **Costs:** "failed" is a flag next to the state, not a state. Retrying a step that failed halfway through
+  its tool calls runs the earlier calls again (at-least-once, as in D117).
+- **Also:** `run_to_end()` replaces four copies of "step until done". A missing folder for `trace=` or
+  `checkpoint=` is created up front; before, every event only produced a warning (D95) and nothing was saved.
+
+### D251. A reply cut off mid tool call is kept without the call
+**Status:** accepted
+- **Failure mode:** a reply that stops at `max_tokens` can hold a `tool_use` block. The turn ends there, so
+  the call never runs, but it stayed in the conversation. Providers require a result for every call, so the
+  next `follow_up()` sent a conversation they reject.
+- **Chosen:** `Thinking` keeps only the text (or a short note, since an empty reply isn't valid either).
+  `raw` is dropped too, because it holds the same block. `Planning` already did this for its plan.
+- **Alternatives:** answer the call with an error result (invents a tool turn that never happened) · run it
+  anyway (its arguments may be cut off).
+
+### D252. The trace builder uses `depth` to survive missing starts and ends
+**Status:** accepted; extends D148
+- **Failure modes:** a sub-agent that raised never closed, so the rest of its *parent's* run was attached to
+  it and disappeared from the report. A resumed run emits no `RunStarted` (D116), so a trace started
+  at the resume showed zero calls and zero cost.
+- **Chosen:** an event at some depth closes every deeper run. Events without an open run start one with the
+  task `(resumed)`. A sub-run whose tool call never came moves to the top level, so its cost still counts.
+  After `RunFailed` the run stays open, because a retry continues it. An event from outside any agent
+  (`agent=""`, such as a team's next message) never joins a failed run.
+- **Matching:** an event belongs to the open run with its depth *and* agent name, so two agents that take
+  turns on one bus stay apart. If there's no such run, it starts its own `(resumed)` one.
+- **Resuming into the same file:** a run that starts again ends the same agent's last one. A
+  sub-run that never said how it ended was cut short by a kill, so it isn't billed to the retried tool call.
+  Two different agents with the same name can't be told apart.
+  Traces written before `RunFailed` existed are read the same way.
+- **Unchanged:** pairing still relies on sub-agents running one at a time (D148, D216).
+
+### D253. Optional capabilities are named protocols, and mypy is strict
+**Status:** accepted
+- **Context:** `stream()`, `execute_all()` and `mark()`/`rewind_to()` were found with `hasattr` and
+  `getattr`. That worked, but nothing in the code listed them, and the type checker saw `Any`.
+- **Chosen:** `StreamingProvider`, `BatchToolSet` and `RewindableToolSet`, still structural: a class
+  implements one by having the methods, without importing or registering anything. The required protocols
+  stay as small as before (D157). `can_stream()`, `can_batch()` and `can_rewind()` are typed `getattr` checks.
+- **Rejected:** `isinstance` with `@runtime_checkable`. Since Python 3.12 it ignores `__getattr__`, so a
+  proxy that delegates that way would silently lose undo, batching or streaming.
+- **Limit:** the checks only see that the names exist, not their signatures. mypy checks those.
+- **Strict:** `strict = true` replaces the three separate flags. It found that `Planning` calls hooks a
+  plain `Agent` doesn't have, so restoring a planner's checkpoint into another agent type died with an
+  `AttributeError`. It is a clear `TypeError` now.
+
 ## Bonus stage: Concurrent tools
 
 ### D215. Consecutive read-only calls run together; a call with side effects runs alone
@@ -1887,7 +1956,7 @@ from `agent.messages` afterwards.
   400 rules), so no `select` list. One mechanical formatting commit, listed in
   `.git-blame-ignore-revs`. RUF012 is off: `Tool.parameters` is a declarative class attribute.
 - **mypy on `src/` only,** with `check_untyped_defs`. **Options:** mypy on src · pyright on
-  everything (many more errors to fix first) · later. `--strict` is open. Tests and examples aren't type-checked.
+  everything (many more errors to fix first) · later. `--strict` followed in D253. Tests and examples aren't type-checked.
 - **Coverage floor 95%,** a little below what the suite reaches: high enough to notice untested new
   code, with room to spare so one refactor doesn't go red.
 
