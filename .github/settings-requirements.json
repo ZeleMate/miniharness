@@ -120,6 +120,39 @@
       "name": "Ruleset main: PR required, ci-ok required, review threads resolved, no force-push or deletion, linear history"
     },
     {
+      "body": {
+        "bypass_actors": [],
+        "conditions": {
+          "ref_name": {
+            "exclude": [],
+            "include": [
+              "refs/tags/v*.*.*"
+            ]
+          }
+        },
+        "enforcement": "active",
+        "name": "release-tags",
+        "rules": [
+          {
+            "type": "deletion"
+          },
+          {
+            "type": "update"
+          },
+          {
+            "type": "non_fast_forward"
+          }
+        ],
+        "target": "tag"
+      },
+      "endpoint": "repos/{repo}/rulesets",
+      "key": {
+        "name": "release-tags"
+      },
+      "method": "POST",
+      "name": "Ruleset release-tags: a release tag can\u0027t be moved or deleted"
+    },
+    {
       "name": "SonarQube Cloud project imported, with Automatic Analysis on"
     },
     {

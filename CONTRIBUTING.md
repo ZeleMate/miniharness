@@ -2,6 +2,8 @@
 
 This is a one-person project. Issues and bug reports are welcome. For larger changes, open an issue first so we can agree on the approach.
 
+By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Workflow
 
 1. Branch from `main`.

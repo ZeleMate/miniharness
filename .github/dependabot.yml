@@ -1,8 +1,8 @@
 version: 2
 updates:
-  # Copier for template-update.yml (.github/tools/uv.lock), locked apart from the app.
+  # Copier for template-update.yml (.copier/uv.lock), locked apart from the app.
   - package-ecosystem: uv
-    directory: /.github/tools
+    directory: /.copier
     schedule:
       interval: weekly
     cooldown:
@@ -26,13 +26,29 @@ updates:
       # Apart from `actions`, so a red central bump doesn't block unrelated updates.
       central-workflows:
         patterns: ["ZeleMate/workflows*"]
+      # Apart, because it never merges on its own (dependabot-automerge.yml).
+      claude-review:
+        patterns: ["anthropics/claude-code-action*"]
       actions:
         patterns: ["*"]
-        exclude-patterns: ["ZeleMate/workflows*"]
+        exclude-patterns: ["ZeleMate/workflows*", "anthropics/claude-code-action*"]
     ignore:
       # A major central release needs caller edits, so it arrives with a template update.
       - dependency-name: "ZeleMate/workflows*"
         update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: ci
+
+  # Moves each hook's rev in .pre-commit-config.yaml: the commit SHA and its `# frozen:` comment.
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      pre-commit-hooks:
+        patterns: ["*"]
     commit-message:
       prefix: ci
 
