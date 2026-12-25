@@ -29,9 +29,12 @@ updates:
       # Apart, because it never merges on its own (dependabot-automerge.yml).
       claude-review:
         patterns: ["anthropics/claude-code-action*"]
+      # Apart, because they hold the release credentials and never merge on their own either.
+      release-credentials:
+        patterns: ["googleapis/release-please-action*", "pypa/gh-action-pypi-publish*", "rust-lang/crates-io-auth-action*"]
       actions:
         patterns: ["*"]
-        exclude-patterns: ["ZeleMate/workflows*", "anthropics/claude-code-action*"]
+        exclude-patterns: ["ZeleMate/workflows*", "anthropics/claude-code-action*", "googleapis/release-please-action*", "pypa/gh-action-pypi-publish*", "rust-lang/crates-io-auth-action*"]
     ignore:
       # A major central release needs caller edits, so it arrives with a template update.
       - dependency-name: "ZeleMate/workflows*"
