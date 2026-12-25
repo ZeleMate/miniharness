@@ -7,6 +7,7 @@ Fake SDK clients stand in for the network, like tests/test_wire_format.py.
 
 from types import SimpleNamespace as NS
 
+import httpx2
 import openai
 import pytest
 
@@ -68,7 +69,9 @@ class Scripted:
 
 
 def connection_error():
-    return openai.APIConnectionError(request=NS(method="POST", url="x"))
+    return openai.APIConnectionError(
+        request=httpx2.Request("POST", "https://example.invalid")
+    )
 
 
 # --- OpenAI-compatible stream (OpenRouter) ---------------------------------------------
