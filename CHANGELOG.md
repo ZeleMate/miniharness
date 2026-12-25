@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/ZeleMate/miniharness/compare/v0.1.2...v0.1.3) (2026-12-25)
+
+
+### Dependencies
+
+* bump the python-minor-patch group across 1 directory with 4 updates ([#41](https://github.com/ZeleMate/miniharness/issues/41)) ([4cbdec9](https://github.com/ZeleMate/miniharness/commit/4cbdec9d1a054c3b908cadf208f9fb72405e157f))
+
 ## [0.1.2](https://github.com/ZeleMate/miniharness/compare/v0.1.1...v0.1.2) (2026-11-19)
 
 
