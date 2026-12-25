@@ -17,8 +17,13 @@ class MalformedResponseError(Exception):
 class RequestRejectedError(Exception):
     """The provider refused the request itself (bad key, no credit, unknown model).
 
-    A configuration problem: not retried, and never hidden by a fallback.
+    A configuration problem: not retried, and never hidden by a fallback. `billed` is
+    what was generated before the refusal, if anything was.
     """
+
+    def __init__(self, message: str, billed: Usage | None = None):
+        super().__init__(message)
+        self.billed = billed
 
 
 class StopRun(Exception):

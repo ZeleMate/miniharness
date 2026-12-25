@@ -39,8 +39,8 @@ def resolve_in_workspace(workspace: Path, path: str) -> Path:
     target = (root / path).resolve()
     if not target.is_relative_to(root):
         raise PermissionError(f"Path {path!r} is outside the workspace")
-    # The resolved path, so a symlink with a harmless name doesn't get around it
-    if _is_protected(target.relative_to(root)):
+    # Both names, because either can be a symlink to the other
+    if _is_protected(Path(path)) or _is_protected(target.relative_to(root)):
         raise PermissionError(
             f"Path {path!r} is protected: it can hold credentials or run code"
         )

@@ -19,12 +19,12 @@ the nodes. The flip side: adding a node type touches every visitor.
 import argparse
 import html
 import json
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from miniharness.storage import write_atomic
 from miniharness.text import printable
 
 # --- Nodes ---------------------------------------------------------------------------
@@ -326,7 +326,8 @@ class HtmlReport(TraceVisitor):
 
 def _e(text: object) -> str:
     # Tool outputs and model text are untrusted: escape everything that reaches HTML
-    return html.escape(str(text), quote=True)
+    # Lone surrogates can't be written as UTF-8: "replace" shows them as "?"
+    return html.escape(str(text).encode("utf-8", "replace").decode(), quote=True)
 
 
 def _money(cost: float | None) -> str:
@@ -369,6 +370,7 @@ def main() -> None:
     parser.add_argument("trace", help="a JSONL file written by JsonlTracer (--trace)")
     parser.add_argument("--html", help="write an HTML report here")
     args = parser.parse_args()
+    os.umask(0o077)  # a new report is private, like the trace it shows
 
     trace = load_trace(args.trace)
     summary = CostSummary()
@@ -377,9 +379,9 @@ def main() -> None:
     if args.html:
         report = HtmlReport()
         trace.accept(report)
-        # Lone surrogates can't be encoded: "replace" shows them as "?"
-        page = report.page(f"Trace: {Path(args.trace).name}")
-        write_atomic(Path(args.html), page.encode("utf-8", "replace"))
+        Path(args.html).write_text(
+            report.page(f"Trace: {Path(args.trace).name}"), encoding="utf-8"
+        )
         print(f"\nWrote {args.html}")
 
 

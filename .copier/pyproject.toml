@@ -1,7 +1,8 @@
 # Copier, for template-update.yml, locked with hashes apart from the app (uv.lock next to this file).
 # The tools CI itself runs (pre-commit, diff-cover, Semgrep) are locked in ZeleMate/workflows.
 # `uvx tool@version` would pin the tool but resolve its dependencies fresh on every
-# run; a lockfile pins all of them. Run with `uv run --no-build --project .github/tools <tool>`.
+# run; a lockfile pins all of them. Run with `uv run --no-build --project .copier <tool>`.
+# Not under .github/: Dependabot can't open uv PRs there (dependabot/dependabot-core#15721).
 [project]
 name = "ci-tools"
 version = "0"

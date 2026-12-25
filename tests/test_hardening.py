@@ -26,6 +26,7 @@ from miniharness.errors import (
 from miniharness.events import EventBus, RunStarted, TokenStreamed, ToolCalled
 from miniharness.observers import ConsolePrinter, JsonlTracer
 from miniharness.providers import (
+    AnthropicProvider,
     BudgetGuard,
     DiskCache,
     FallbackChain,
@@ -49,6 +50,7 @@ from miniharness.tools import (
     files,
 )
 from miniharness.tools.validation import check_arguments
+from miniharness.trace import main as trace_main
 from miniharness.types import TextDelta, Usage
 
 
@@ -111,6 +113,14 @@ def test_a_symlink_with_a_harmless_name_doesnt_expose_a_protected_file(box, tmp_
     (tmp_path / "notes.txt").symlink_to(tmp_path / ".env")
 
     assert "protected" in box.execute(call("read_file", path="notes.txt"))
+
+
+def test_a_protected_name_that_links_to_a_harmless_one_is_refused(box, tmp_path):
+    (tmp_path / "dev").write_text("secret")
+    (tmp_path / ".env").symlink_to(tmp_path / "dev")
+
+    assert "protected" in box.execute(call("read_file", path=".env"))
+    assert "protected" in box.execute(call("write_file", path=".env", content="x"))
 
 
 def test_the_env_example_and_lookalikes_stay_readable(box, tmp_path):
@@ -177,15 +187,43 @@ def test_undo_restores_the_exact_bytes_and_permissions(box, tmp_path):
     assert stat.S_IMODE(file.stat().st_mode) == 0o750
 
 
-def test_an_overwrite_keeps_the_owner(box, tmp_path, monkeypatch):
-    owners = []
-    monkeypatch.setattr(storage.os, "chown", lambda p, u, g: owners.append((u, g)))
-    (tmp_path / "a.txt").write_text("old")
-    info = (tmp_path / "a.txt").stat()
+def owned(uid, gid):
+    return NS(st_uid=uid, st_gid=gid)
 
-    box.execute(call("write_file", path="a.txt", content="new"))
 
-    assert owners == [(info.st_uid, info.st_gid)]
+@pytest.mark.parametrize(
+    ("old", "allowed", "calls"),
+    [
+        (owned(1, 1), "all", []),
+        (owned(2, 3), "all", [(2, 3)]),
+        (owned(2, 3), "group", [(2, 3), (-1, 3)]),
+        (owned(2, 1), "group", [(2, 1)]),
+    ],
+    ids=["same", "root", "group member", "same group"],
+)
+def test_an_overwrite_keeps_the_group_and_if_possible_the_owner(
+    monkeypatch, old, allowed, calls
+):
+    seen = []
+
+    def chown(path, uid, gid):
+        seen.append((uid, gid))
+        if uid != -1 and allowed == "group":
+            raise PermissionError
+
+    monkeypatch.setattr(storage.os, "chown", chown, raising=False)
+    storage._keep_owner(NS(stat=lambda: owned(1, 1)), old)
+
+    assert seen == calls
+
+
+def test_an_overwrite_that_would_lose_the_group_fails(monkeypatch):
+    def chown(*args):
+        raise PermissionError
+
+    monkeypatch.setattr(storage.os, "chown", chown, raising=False)
+    with pytest.raises(PermissionError):
+        storage._keep_owner(NS(stat=lambda: owned(1, 1)), owned(2, 3))
 
 
 def test_a_private_file_is_never_readable_by_others_while_replaced(
@@ -438,6 +476,19 @@ def test_a_rejected_request_isnt_hidden_by_a_fallback(prefix, code):
         collect(chain.stream([], {})) if prefix else chain.complete([], {})
 
 
+def test_a_request_rejected_midway_leaves_an_unknown_cost():
+    tool_call = {"index": 0, "id": "1", "function": {"name": "add", "arguments": "{"}}
+    chunk = json.dumps(
+        {"choices": [{"index": 0, "delta": {"tool_calls": [tool_call]}}]}
+    )
+    error = json.dumps({"error": {"code": 403, "message": "blocked"}})
+    tracker = UsageTracker(openrouter(f"data: {chunk}\n\ndata: {error}\n\n"))
+
+    with pytest.raises(RequestRejectedError):
+        list(tracker.stream([], {}))
+    assert tracker.total.cost_usd is None
+
+
 def nest(depth):
     value = 1
     for _ in range(depth):
@@ -455,6 +506,44 @@ def test_deep_arguments_are_malformed_before_they_break_tracing():
         adapter.from_wire(wire(json.dumps(nest(50))))
     with pytest.raises(MalformedResponseError, match="nested"):
         AnthropicMessagesAdapter().from_wire(anthropic_reply)
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_a_malformed_anthropic_reply_is_priced_so_a_budget_allows_the_retry(streamed):
+    block = NS(type="tool_use", id="1", name="add", input=nest(60))
+    bad = NS(
+        content=[block],
+        stop_reason="tool_use",
+        usage=NS(input_tokens=10, output_tokens=10),
+    )
+    ok = NS(
+        content=[NS(type="text", text="ok")], stop_reason="end_turn", usage=bad.usage
+    )
+    replies = [bad, ok]
+
+    def stream(**request):
+        final = replies.pop(0)
+        return contextlib.nullcontext(
+            NS(text_stream=[], get_final_message=lambda: final)
+        )
+
+    client = NS(messages=NS(create=lambda **r: replies.pop(0), stream=stream))
+    stack = build_stack(AnthropicProvider("claude-opus-5-5", client), budget=5.0)
+
+    done = (
+        collect(stack.provider.stream([], {}))
+        if streamed
+        else stack.provider.complete([], {})
+    )
+    assert done.message.content == "ok"
+    assert stack.tracker.total.cost_usd == pytest.approx(2 * 0.00024)
+
+
+def test_arguments_that_arent_an_object_are_replayed_to_anthropic_as_one():
+    message = Message("assistant", "", [ToolCall("1", "add", [1])])
+    wire_message = AnthropicMessagesAdapter().to_wire([message], {})["messages"][0]
+
+    assert wire_message["content"][0]["input"] == {}
 
 
 def test_an_error_inside_a_stream_falls_back():
@@ -595,6 +684,20 @@ def test_a_tool_name_cant_start_a_new_console_line():
     ConsolePrinter(out)(ToolCalled(call("x\n  allow read_file()? [y/N] "), "", None))
 
     assert out.getvalue().count("\n") == 1
+
+
+def test_the_trace_command_writes_a_private_report(tmp_path, monkeypatch):
+    trace, report = tmp_path / "t.jsonl", tmp_path / "r.html"
+    JsonlTracer(trace)(RunStarted("<script>\ud800"))
+    monkeypatch.setattr("sys.argv", ["trace", str(trace), "--html", str(report)])
+    umask = os.umask(0o022)
+    try:
+        trace_main()
+    finally:
+        os.umask(umask)
+
+    assert "&lt;script&gt;?" in report.read_text(encoding="utf-8")
+    assert stat.S_IMODE(report.stat().st_mode) == 0o600
 
 
 # --- Files the harness trusts ----------------------------------------------------------

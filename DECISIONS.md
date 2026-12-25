@@ -296,7 +296,7 @@ passes `client=` through as a kwarg, so tests still inject fakes.
   the file still contains it. Otherwise undo would silently destroy someone else's edit.
 
 ### D36. Failed calls become error text for the model and stay out of the history
-**Status:** accepted
+**Status:** accepted; the non-atomic write is closed by D240
 - **Why:** the model can recover from an error message. A failed call changed
   nothing, so there's nothing to undo. (`write_text` isn't atomic, so a crash halfway
   through a write is an accepted gap.)
@@ -1684,7 +1684,7 @@ from `agent.messages` afterwards.
 ## Corrections and hardening
 
 ### D213. Fixes from a full review of the code and the docs
-**Status:** accepted
+**Status:** accepted; the lost cost of a skipped refusal is closed by D242
 - **Overloaded Anthropic API wasn't transient.** The SDK raises `OverloadedError` for 529, and it is
   *not* a subclass of `InternalServerError`, so the comment "5xx, including overloaded" was wrong and an
   overloaded API neither fell back nor tripped the breaker. `transient_errors()` now lists it. **Still
@@ -2047,7 +2047,7 @@ from `agent.messages` afterwards.
   **Revisit:** drop it once a Semgrep release allows `wcmatch>=13`.
 
 ### D235. Semgrep 1.190.0 retires the `opentelemetry-api` exceptions
-**Status:** accepted
+**Status:** accepted; what it still ignores is superseded by D238
 - **Context:** Semgrep 1.190.0 moves its pin from `opentelemetry-api~=1.37.0` to `~=1.45.2`, which
   has the fixes for CVE-2026-114603 (fixed in 1.45.1) and CVE-2026-126360 (fixed in 1.45.2).
 - **Chosen:** bump Semgrep and drop both ignores, in `ci-local.yml` and `.github/tools/osv-scanner.toml`,
@@ -2072,6 +2072,16 @@ from `agent.messages` afterwards.
   it, so its security update could never resolve (D234).
 - **Cost:** a third lockfile, and Copier's updates are still refused until the template moves its
   folder too.
+
+### D237. Copier's lock moves from `.github/tools` to `.copier/`
+**Status:** accepted
+- **Context:** D236 moved this repo's own tools and left Copier behind, because the template owned
+  that folder. Template v3.0.0 moves it (ZeleMate/repo-template#180), for the same reason.
+- **Options:** take the template's folder · put Copier in `ci/` with the other tools (the template's
+  scripts and later updates expect `.copier/`).
+- **Chosen:** `.copier/`, as the template has it. The lock moves with its versions unchanged, and the
+  `deps` job in `ci-local.yml` checks and audits it there.
+- **Closes:** the cost D236 named. Dependabot can open Copier's updates again.
 
 ### D238. Override Semgrep's vulnerable pins instead of ignoring the advisories
 **Status:** accepted
@@ -2100,7 +2110,7 @@ from `agent.messages` afterwards.
 - **Protected paths.** `read_file` needs no approval, so with a project folder as the workspace an
   injected instruction could send `.env` to the provider and into the trace. `resolve_in_workspace` now
   refuses `.env` and its usual variants (not `.env.example`), key files, credential dotfiles, `.ssh` and `.git`, whose hooks
-  run code. It checks the resolved path, ignoring case. **Options:** ask before such reads (approvers
+  run code. It checks the path as given and as resolved, ignoring case. **Options:** ask before such reads (approvers
   that always say yes don't help) · make the list configurable (not needed yet).
 - **Writes are atomic.** Text that can't be encoded (a lone surrogate) failed *after* the file was
   truncated: the content was lost, and a failed call isn't in the history (D36), so undo couldn't help.
@@ -2109,8 +2119,8 @@ from `agent.messages` afterwards.
 - **Reads are bounded** and only open regular files, so a huge file or a named pipe can't stall a run.
 - **Costs:** the list can't name every secret, so a dedicated workspace is still the real protection. An
   overwrite of a file above 10 MB is refused. The truncation note gives bytes, not characters. Replacing
-  a file breaks its hard links and drops extended attributes; its owner is kept only where the system
-  allows it.
+  a file breaks its hard links and drops extended attributes; its group is always kept, its
+  owner only where the system allows it.
 
 ### D241. Tool arguments are checked against the schema before any policy runs
 **Status:** accepted

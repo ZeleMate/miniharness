@@ -1,6 +1,6 @@
 # Service levels and operations
 
-Only needed once something is deployed. Based on the Google SRE Workbook: start small and imperfect.
+Only needed once something is deployed. Following the Google SRE Workbook, start with a few rough objectives and refine them later.
 
 ## SLOs (≤ 5, 4-week rolling window)
 
@@ -14,7 +14,7 @@ Only needed once something is deployed. Based on the Google SRE Workbook: start 
 ## Observability
 
 - Errors: Sentry (free Developer plan) or equivalent.
-- Traces and metrics: OpenTelemetry → Grafana Cloud free tier (or any OTLP backend).
+- Traces and metrics: OpenTelemetry, sent to the Grafana Cloud free tier or any OTLP backend.
 - Logs: structured JSON with trace IDs.
 
 ## Incidents

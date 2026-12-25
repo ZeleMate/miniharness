@@ -11,7 +11,7 @@
 .vscode/*
 !.vscode/extensions.json
 
-# Virtualenvs (the CI tools in .github/tools and ci have one too)
+# Virtualenvs (Copier's folder, .copier, and the CI tools' folder, ci, have one too)
 .venv/
 
 # Claude Code personal files
@@ -64,4 +64,4 @@ workspace/
 !/release-please-config.json
 !/.release-please-manifest.json
 !ci/.python-version
-!.github/tools/.python-version
+!.copier/.python-version

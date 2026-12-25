@@ -1,7 +1,8 @@
 name: Dependabot automerge
 
-# Turns on auto-merge for Dependabot PRs that are not major updates. The merge still waits
-# for the merge gate (ci-ok), which the ruleset requires. Majors stay manual.
+# Turns on auto-merge for Dependabot PRs that are minor or patch updates. The merge still waits
+# for the merge gate (ci-ok), which the ruleset requires. Anything else stays manual, and so does claude-code-action: it runs
+# with the repo's Claude token and may comment on PRs, and the Claude review skips Dependabot's PRs.
 # It merges the way the repo allows: the methods the repo settings and every ruleset on the
 # base branch permit, preferring squash, then a merge commit, then rebase.
 # Kept in this repo, not in the central workflow repo, because it holds write permissions.
@@ -23,9 +24,12 @@ jobs:
     steps:
       - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98  # v3.1.0
         id: metadata
-      # A grouped PR reports its highest update type.
-      - name: Enable auto-merge for non-major updates
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
+      # A grouped PR reports its highest update type. An update whose type can't be told (it is empty when
+      # Dependabot gives no versions) may be a major, so it waits for a person too.
+      - name: Enable auto-merge for minor and patch updates
+        if: >-
+          contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
+          && !contains(steps.metadata.outputs.dependency-names, 'anthropics/claude-code-action')
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}

@@ -123,7 +123,9 @@ class AnthropicMessagesAdapter:
                     "type": "tool_use",
                     "id": tc.id,
                     "name": tc.name,
-                    "input": tc.arguments,
+                    # The API only takes an object. Another provider's model can have sent
+                    # something else, which the Toolbox has already refused (D241)
+                    "input": tc.arguments if isinstance(tc.arguments, dict) else {},
                 }
             )
         return content

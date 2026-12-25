@@ -175,7 +175,9 @@ def embedded_error(error: Any, usage: Usage | None) -> Exception:
     """
     code = error.get("code") if isinstance(error, dict) else None
     if str(code) in _REJECTED:
-        return RequestRejectedError(f"The provider rejected the request: {error}")
+        return RequestRejectedError(
+            f"The provider rejected the request: {error}", usage
+        )
     return MalformedResponseError(
         f"The reply has no answer (error: {error})", usage or Usage(cost_usd=0.0)
     )

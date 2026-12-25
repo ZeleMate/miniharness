@@ -1,6 +1,5 @@
 """Writing files safely: all or nothing, and private unless told otherwise."""
 
-import contextlib
 import os
 import secrets
 import shutil
@@ -16,7 +15,7 @@ def write_atomic(
 
     The temporary file has an unpredictable name and is created exclusively, so a
     symlink planted in its place can't redirect the write. `keep_mode` copies the
-    permissions of the file being replaced, and its owner where the system allows it.
+    permissions and group of the file being replaced, and its owner if it may.
     """
     tmp = path.with_name(f".{secrets.token_hex(8)}.tmp")
     keep_mode = keep_mode and path.exists()
@@ -26,17 +25,25 @@ def write_atomic(
         with open(tmp, "xb", opener=lambda p, flags: os.open(p, flags, mode)) as f:
             f.write(data)
         if keep_mode:
-            old = path.stat()
-            if hasattr(os, "chown"):
-                with contextlib.suppress(
-                    PermissionError
-                ):  # only root can give files away
-                    os.chown(tmp, old.st_uid, old.st_gid)
+            _keep_owner(tmp, path.stat())
             shutil.copymode(path, tmp)
         tmp.replace(path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _keep_owner(tmp: Path, old: os.stat_result) -> None:
+    new = tmp.stat()
+    if (new.st_uid, new.st_gid) == (old.st_uid, old.st_gid):
+        return  # always so on Windows, which has no os.chown
+    try:
+        os.chown(tmp, old.st_uid, old.st_gid)
+    except PermissionError:
+        # Only root can give a file away. Without its group, though, others who share the
+        # file would be locked out, so if that can't be kept either, the write fails
+        if new.st_gid != old.st_gid:
+            os.chown(tmp, -1, old.st_gid)
 
 
 def append_private(path: Path, text: str) -> None:
