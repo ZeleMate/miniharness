@@ -1,0 +1,19 @@
+# This repo's own CI tools (.github/workflows/ci-local.yml), locked apart from the app.
+# Sharing uv.lock with miniharness let Semgrep's exact pins pull the app's own
+# dependencies down (DECISIONS.md D225). Not under .github/: Dependabot can't open uv
+# PRs there (D236). Run them with `uv run --no-build --project ci <tool>`.
+[project]
+name = "miniharness-ci-tools"
+version = "0"
+requires-python = ">=3.13"
+dependencies = [
+    "pip-audit==2.10.1",
+    "semgrep==1.190.0",
+    "zizmor==1.33.0",
+]
+
+[tool.uv]
+package = false
+python-preference = "only-managed"
+# Same 7-day supply-chain cooldown as the app (see the root pyproject.toml).
+exclude-newer = "7 days"

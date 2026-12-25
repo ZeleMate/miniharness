@@ -122,7 +122,7 @@ uv run pytest --cov               # 95% coverage floor
 the full history, and actionlint and zizmor on the workflows. It also fails if a commit's author or
 committer email isn't a GitHub `noreply` address, or if a tracked file contains a home directory path, so
 set `git config user.email` to your noreply address (GitHub → Settings → Emails) before committing. CI-only tools are locked separately in
-[`.github/tools`](.github/tools/pyproject.toml).
+[`ci`](ci/pyproject.toml).
 
 ## Credits
 
