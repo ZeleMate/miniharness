@@ -14,6 +14,13 @@ class MalformedResponseError(Exception):
         self.usage = usage
 
 
+class RequestRejectedError(Exception):
+    """The provider refused the request itself (bad key, no credit, unknown model).
+
+    A configuration problem: not retried, and never hidden by a fallback.
+    """
+
+
 class StopRun(Exception):
     """Raised by anything that wants the agent to end the run cleanly.
 

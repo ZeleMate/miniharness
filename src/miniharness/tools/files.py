@@ -24,7 +24,8 @@ _PROTECTED_NAMES = {
     ".pypirc",
 }
 _PROTECTED_SUFFIXES = (".pem", ".key")
-_ENV_FILE = re.compile(r"\.env(rc)?(?![a-z])|.*\.env$")  # .env, .env-prod, prod.env
+# .env, .env-prod, prod.env.local, .envrc, .envs/
+_ENV_FILE = re.compile(r".*\.env(?![a-z])|\.env(rc|s|local|dev|prod)")
 
 
 def resolve_in_workspace(workspace: Path, path: str) -> Path:
@@ -83,6 +84,7 @@ class ReadFile(Tool):
             "path": {"type": "string", "description": "Path relative to the workspace"}
         },
         "required": ["path"],
+        "additionalProperties": False,
     }
 
     def __init__(self, workspace: Path):
@@ -119,6 +121,7 @@ class WriteFile(Tool):
             "content": {"type": "string"},
         },
         "required": ["path", "content"],
+        "additionalProperties": False,
     }
     side_effects = True
     reversible = True

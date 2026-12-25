@@ -2099,7 +2099,7 @@ from `agent.messages` afterwards.
 **Status:** accepted
 - **Protected paths.** `read_file` needs no approval, so with a project folder as the workspace an
   injected instruction could send `.env` to the provider and into the trace. `resolve_in_workspace` now
-  refuses `.env*` (not `.env.example`), key files, credential dotfiles, `.ssh` and `.git`, whose hooks
+  refuses `.env` and its usual variants (not `.env.example`), key files, credential dotfiles, `.ssh` and `.git`, whose hooks
   run code. It checks the resolved path, ignoring case. **Options:** ask before such reads (approvers
   that always say yes don't help) · make the list configurable (not needed yet).
 - **Writes are atomic.** Text that can't be encoded (a lone surrogate) failed *after* the file was
@@ -2109,7 +2109,8 @@ from `agent.messages` afterwards.
 - **Reads are bounded** and only open regular files, so a huge file or a named pipe can't stall a run.
 - **Costs:** the list can't name every secret, so a dedicated workspace is still the real protection. An
   overwrite of a file above 10 MB is refused. The truncation note gives bytes, not characters. Replacing
-  a file breaks its hard links.
+  a file breaks its hard links and drops extended attributes; its owner is kept only where the system
+  allows it.
 
 ### D241. Tool arguments are checked against the schema before any policy runs
 **Status:** accepted
@@ -2122,7 +2123,9 @@ from `agent.messages` afterwards.
 - **Also:** the OpenAI adapter turns arguments that aren't JSON, NaN and infinite numbers, over-long ones, too
   deep nesting, replies without choices and errors sent inside a stream into `MalformedResponseError`. They used to crash the run without
   recording what the reply cost.
-  A reply with neither choices nor usage counts as free, so it can be retried within a budget.
+  A reply with neither choices nor usage counts as free, so it can be retried within a budget. An error
+  with a code such as 401 or 402 is a `RequestRejectedError` instead: a fallback mustn't hide it. Both
+  adapters refuse arguments nested over 50 levels deep, which tracing and checkpoints can't copy.
 - **Tested** with Hypothesis too (a new dev dependency), as the Python rules ask for parsers.
 - **Cost:** other JSON Schema keywords are ignored; a tool that relies on one must check it itself.
 
@@ -2150,7 +2153,7 @@ from `agent.messages` afterwards.
 ### D244. Model and tool text is stripped of terminal control characters
 **Status:** accepted. Reverses what D214 left as is.
 - **Context:** streamed text was never shortened, so a model repeating an injected file could write to the
-  clipboard (OSC 52), clear the screen or draw a fake approval prompt.
+  clipboard (OSC 52), clear the screen or draw over an approval prompt.
 - **Chosen:** `printable()` spells out control and bidirectional characters. `ConsolePrinter`, the trace
   summary and the examples use it. Events keep the original text: escaping belongs to the output, as in
   `HtmlReport`, which also gets a Content-Security-Policy that blocks scripts.

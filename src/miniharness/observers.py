@@ -67,7 +67,9 @@ class ConsolePrinter:
                 pass  # the caller prints the answer
 
     def _print(self, text: str) -> None:
-        print(f"  {printable(text)}", file=self.stream)
+        # One event, one line: a newline in, say, a tool name can't start a fake one
+        line = printable(text).replace("\n", " ")
+        print(f"  {line}", file=self.stream)
 
 
 class JsonlTracer:

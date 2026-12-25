@@ -288,13 +288,17 @@ def _check_outside(trusted: Mapping[str, str | Path | None], workspace: Path) ->
 
 
 def _is_inside(path: Path, folder: Path) -> bool:
-    path, folder = path.resolve(), folder.resolve()  # also catches symlinks
-    if path.is_relative_to(folder):
-        return True
-    # Same folder, other spelling: macOS and Windows ignore case, and resolve() keeps it
-    return folder.exists() and any(
-        p.exists() and p.samefile(folder) for p in (path, *path.parents)
-    )
+    folder = folder.resolve()
+    # Where a symlink points, and where it is: saving a checkpoint replaces the link
+    for place in (path.resolve(), path.parent.resolve() / path.name):
+        if place.is_relative_to(folder):
+            return True
+        # Same folder, other spelling: macOS and Windows ignore case, resolve() keeps it
+        if folder.exists() and any(
+            p.exists() and p.samefile(folder) for p in place.parents
+        ):
+            return True
+    return False
 
 
 def _approver(approve: Approve) -> Callable[[ToolCall], bool] | None:

@@ -8,6 +8,8 @@ tool results go inside a *user* message.
 from collections.abc import Iterator
 from typing import Any
 
+from miniharness.adapters.depth import check_depth
+from miniharness.errors import MalformedResponseError
 from miniharness.types import (
     Completed,
     LLMResponse,
@@ -73,6 +75,13 @@ class AnthropicMessagesAdapter:
             for b in response.content
             if b.type == "tool_use"
         ]
+        try:
+            for call in tool_calls:
+                check_depth(call.arguments)
+        except ValueError as e:
+            raise MalformedResponseError(
+                f"Unusable tool-call arguments: {e}", self._usage(response)
+            ) from e
         return LLMResponse(
             message=Message(
                 role="assistant",

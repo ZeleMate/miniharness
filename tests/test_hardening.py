@@ -15,9 +15,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from miniharness import Agent, Harness, LLMResponse, Message, ToolCall, storage
+from miniharness.adapters.anthropic_messages import AnthropicMessagesAdapter
 from miniharness.adapters.openai_chat import OpenAIChatAdapter
 from miniharness.checkpoint import Checkpoint
-from miniharness.errors import BudgetExceeded, MalformedResponseError
+from miniharness.errors import (
+    BudgetExceeded,
+    MalformedResponseError,
+    RequestRejectedError,
+)
 from miniharness.events import EventBus, RunStarted, TokenStreamed, ToolCalled
 from miniharness.observers import ConsolePrinter, JsonlTracer
 from miniharness.providers import (
@@ -81,6 +86,9 @@ def box(tmp_path):
         ".env~",
         ".envrc",
         "prod.env",
+        "prod.env.local",
+        ".envlocal",
+        ".envs/.production/.django",
         ".git-credentials",
     ],
 )
@@ -106,7 +114,14 @@ def test_a_symlink_with_a_harmless_name_doesnt_expose_a_protected_file(box, tmp_
 
 
 def test_the_env_example_and_lookalikes_stay_readable(box, tmp_path):
-    for name in (".env.example", "env", ".envoy", "keyboard", ".gitignore"):
+    for name in (
+        ".env.example",
+        "env",
+        ".envoy",
+        "app.environment",
+        "keyboard",
+        ".gitignore",
+    ):
         (tmp_path / name).write_text("fine")
         assert box.execute(call("read_file", path=name)) == "fine"
 
@@ -160,6 +175,17 @@ def test_undo_restores_the_exact_bytes_and_permissions(box, tmp_path):
 
     assert file.read_bytes() == b"one\r\ntwo\r\n"
     assert stat.S_IMODE(file.stat().st_mode) == 0o750
+
+
+def test_an_overwrite_keeps_the_owner(box, tmp_path, monkeypatch):
+    owners = []
+    monkeypatch.setattr(storage.os, "chown", lambda p, u, g: owners.append((u, g)))
+    (tmp_path / "a.txt").write_text("old")
+    info = (tmp_path / "a.txt").stat()
+
+    box.execute(call("write_file", path="a.txt", content="new"))
+
+    assert owners == [(info.st_uid, info.st_gid)]
 
 
 def test_a_private_file_is_never_readable_by_others_while_replaced(
@@ -225,6 +251,13 @@ def test_invalid_arguments_reach_neither_the_approver_nor_the_tool(tmp_path):
 
     assert out == "Error: TypeError: content must be string, not list"
     assert events == [ToolCalled(events[0].call, out, None, failed=True)]
+
+
+def test_nobody_is_asked_about_a_call_with_unknown_arguments(tmp_path):
+    box = Toolbox(default_tools(tmp_path), policy=default_policy(pytest.fail))
+    extra = call("write_file", path="a", content="x", mode="w")
+
+    assert "unexpected 'mode'" in box.execute(extra)
 
 
 def test_multiply_cant_be_used_to_exhaust_memory(box):
@@ -345,13 +378,13 @@ def test_null_means_no_arguments_and_a_list_is_reported_to_the_model(box):
 
 
 def test_a_reply_without_choices_is_malformed():
-    with pytest.raises(MalformedResponseError, match="no choices") as e:
+    with pytest.raises(MalformedResponseError, match="no answer") as e:
         OpenAIChatAdapter().from_wire(wire("{}", choices=False))
     assert e.value.usage == Usage(1, 1, 0.01)
 
 
 def test_a_stream_without_choices_is_malformed():
-    with pytest.raises(MalformedResponseError, match="no choices"):
+    with pytest.raises(MalformedResponseError, match="no answer"):
         list(OpenAIChatAdapter().from_stream([]))
 
 
@@ -392,6 +425,36 @@ def test_an_error_inside_a_stream_is_malformed(body, cost):
     with pytest.raises(MalformedResponseError, match="upstream down") as e:
         list(openrouter(body).stream([], {}))
     assert e.value.usage.cost_usd == cost
+
+
+@pytest.mark.parametrize("prefix", ["", "data: "], ids=["complete", "stream"])
+@pytest.mark.parametrize("code", [401, "402"])
+def test_a_rejected_request_isnt_hidden_by_a_fallback(prefix, code):
+    body = json.dumps({"error": {"code": code, "message": "no credit"}})
+    backup = MockProvider([reply("from the backup")])
+    chain = FallbackChain([openrouter(f"{prefix}{body}\n\n"), backup])
+
+    with pytest.raises(RequestRejectedError, match="no credit"):
+        collect(chain.stream([], {})) if prefix else chain.complete([], {})
+
+
+def nest(depth):
+    value = 1
+    for _ in range(depth):
+        value = [value]
+    return {"a": value}
+
+
+def test_deep_arguments_are_malformed_before_they_break_tracing():
+    adapter = OpenAIChatAdapter()
+    block = NS(type="tool_use", id="1", name="add", input=nest(2000))
+    anthropic_reply = NS(content=[block], stop_reason="tool_use", usage=None)
+
+    adapter.from_wire(wire(json.dumps(nest(49))))
+    with pytest.raises(MalformedResponseError, match="nested"):
+        adapter.from_wire(wire(json.dumps(nest(50))))
+    with pytest.raises(MalformedResponseError, match="nested"):
+        AnthropicMessagesAdapter().from_wire(anthropic_reply)
 
 
 def test_an_error_inside_a_stream_falls_back():
@@ -527,6 +590,13 @@ def test_the_console_printer_neutralizes_escape_sequences():
     assert not {"\x1b", "\x07"} & set(out.getvalue())
 
 
+def test_a_tool_name_cant_start_a_new_console_line():
+    out = io.StringIO()
+    ConsolePrinter(out)(ToolCalled(call("x\n  allow read_file()? [y/N] "), "", None))
+
+    assert out.getvalue().count("\n") == 1
+
+
 # --- Files the harness trusts ----------------------------------------------------------
 
 
@@ -537,6 +607,18 @@ def test_checkpoint_and_trace_must_be_outside_the_workspace(tmp_path, what):
         Harness(MockProvider(), workspace=ws, console=False, **{what: ws / "f"})
     assert not ws.exists()  # refused before anything is created
     Harness(MockProvider(), workspace=ws, console=False, **{what: tmp_path / "f"})
+
+
+def test_a_link_in_the_workspace_to_a_checkpoint_outside_is_refused(tmp_path):
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "ws" / "c.json").symlink_to(tmp_path / "c.json")
+
+    with pytest.raises(ValueError, match="inside the workspace"):
+        Harness(
+            MockProvider(),
+            workspace=tmp_path / "ws",
+            checkpoint=tmp_path / "ws" / "c.json",
+        )
 
 
 @pytest.mark.parametrize("exists", [True, False])

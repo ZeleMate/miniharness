@@ -22,6 +22,7 @@ class AgentTool(Tool):
             "task": {"type": "string", "description": "What the sub-agent should do"}
         },
         "required": ["task"],
+        "additionalProperties": False,
     }
     reversible = False  # a sub-agent's run isn't undone as a unit (DECISIONS.md D127)
     # Two sub-runs at once would interleave their events and share the provider stack (D216)

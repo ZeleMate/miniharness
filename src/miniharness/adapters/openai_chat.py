@@ -9,7 +9,8 @@ import math
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from miniharness.errors import MalformedResponseError
+from miniharness.adapters.depth import check_depth
+from miniharness.errors import MalformedResponseError, RequestRejectedError
 from miniharness.types import (
     Completed,
     LLMResponse,
@@ -20,6 +21,9 @@ from miniharness.types import (
     ToolSpec,
     Usage,
 )
+
+# HTTP codes for a problem with the request, which a retry or a fallback would only hide
+_REJECTED = {"400", "401", "402", "403", "404"}
 
 
 class OpenAIChatAdapter:
@@ -43,7 +47,9 @@ class OpenAIChatAdapter:
 
     def from_wire(self, response: Any) -> LLMResponse:
         if not response.choices:
-            raise _no_choices(self._usage(response), getattr(response, "error", None))
+            raise embedded_error(
+                getattr(response, "error", None), self._usage(response)
+            )
         choice = response.choices[0]
         calls = [
             (tc.id, tc.function.name, tc.function.arguments)
@@ -87,7 +93,7 @@ class OpenAIChatAdapter:
                     call[2] += tc.function.arguments or ""
             finish_reason = choice.finish_reason or finish_reason
         if not answered:
-            raise _no_choices(usage)
+            raise embedded_error(None, usage)
         ordered = [(call[0], call[1], call[2]) for _, call in sorted(calls.items())]
         yield Completed(self._response("".join(text), ordered, finish_reason, usage))
 
@@ -161,12 +167,17 @@ class OpenAIChatAdapter:
         return {"role": m.role, "content": m.content}
 
 
-def _no_choices(usage: Usage | None, error: Any = None) -> MalformedResponseError:
-    # OpenRouter reports some upstream failures as a 200 without choices. With no usage
-    # either, nothing was generated: that's free, not unknown, so a retry may follow
-    why = f": {error}" if error else ""
+def embedded_error(error: Any, usage: Usage | None) -> Exception:
+    """The exception for a reply without an answer, or with an error instead of one.
+
+    OpenRouter reports some failures inside a 200. With no usage either, nothing was
+    generated: that's free, not unknown, so a retry may follow.
+    """
+    code = error.get("code") if isinstance(error, dict) else None
+    if str(code) in _REJECTED:
+        return RequestRejectedError(f"The provider rejected the request: {error}")
     return MalformedResponseError(
-        f"The reply has no choices{why}", usage or Usage(cost_usd=0.0)
+        f"The reply has no answer (error: {error})", usage or Usage(cost_usd=0.0)
     )
 
 
@@ -174,6 +185,7 @@ def _arguments(text: str | None) -> Any:
     arguments = json.loads(
         text or "{}", parse_constant=_reject_constant, parse_float=_finite
     )
+    check_depth(arguments)
     # Some servers send null for "no arguments". Anything else that isn't an object goes
     # on to the Toolbox, which tells the model, so it can correct the call (D241)
     return {} if arguments is None else arguments

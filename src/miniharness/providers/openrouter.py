@@ -5,8 +5,7 @@ from typing import Any
 import openai
 from openai import OpenAI
 
-from miniharness.adapters.openai_chat import OpenAIChatAdapter
-from miniharness.errors import MalformedResponseError
+from miniharness.adapters.openai_chat import OpenAIChatAdapter, embedded_error
 from miniharness.providers.registry import register_provider
 from miniharness.types import LLMResponse, Message, StreamChunk, ToolSpec, Usage
 
@@ -60,9 +59,8 @@ class OpenRouterProvider:
                 raise  # a connection or HTTP error: transient_errors() knows those
             # An error sent inside a 200 stream, e.g. the upstream model went down. Once
             # chunks have arrived something was generated, at a cost nobody reported
-            raise MalformedResponseError(
-                f"The stream failed: {e.message}",
-                Usage(cost_usd=None if received else 0.0),
+            raise embedded_error(
+                e.body or e.message, Usage(cost_usd=None if received else 0.0)
             ) from e
         finally:
             # Runs when the consumer stops early, too: don't leave the connection open

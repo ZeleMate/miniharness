@@ -1,5 +1,6 @@
 """Writing files safely: all or nothing, and private unless told otherwise."""
 
+import contextlib
 import os
 import secrets
 import shutil
@@ -15,7 +16,7 @@ def write_atomic(
 
     The temporary file has an unpredictable name and is created exclusively, so a
     symlink planted in its place can't redirect the write. `keep_mode` copies the
-    permissions of the file being replaced.
+    permissions of the file being replaced, and its owner where the system allows it.
     """
     tmp = path.with_name(f".{secrets.token_hex(8)}.tmp")
     keep_mode = keep_mode and path.exists()
@@ -25,6 +26,12 @@ def write_atomic(
         with open(tmp, "xb", opener=lambda p, flags: os.open(p, flags, mode)) as f:
             f.write(data)
         if keep_mode:
+            old = path.stat()
+            if hasattr(os, "chown"):
+                with contextlib.suppress(
+                    PermissionError
+                ):  # only root can give files away
+                    os.chown(tmp, old.st_uid, old.st_gid)
             shutil.copymode(path, tmp)
         tmp.replace(path)
     except BaseException:
