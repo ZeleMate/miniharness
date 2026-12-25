@@ -1798,6 +1798,8 @@ from `agent.messages` afterwards.
 - **Resuming into the same file:** a run that starts again ends the same agent's last one. A
   sub-run that never said how it ended was cut short by a kill, so it isn't billed to the retried tool call.
   Two different agents with the same name can't be told apart.
+  A tool that leaves one sub-agent's `iter_run()` early and then runs another looks like such a kill, so the
+  first one moves to the top level too.
   Traces written before `RunFailed` existed are read the same way.
 - **Unchanged:** pairing still relies on sub-agents running one at a time (D148, D216).
 

@@ -5,7 +5,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import given
 from hypothesis import strategies as st
 
 from miniharness import Agent, Harness, LLMResponse, Message, PlannerAgent, ToolCall
@@ -417,15 +417,27 @@ def test_restoring_a_checkpoint_clears_the_failure():
         agent.start("y")
 
 
-@given(
-    st.sampled_from(["https://h", "https://h/v1", "/v1", "https://u:SECRET@h/", "h"]),
-    st.sampled_from(["?key=", "?", "?flag&key=", "?$top=1&key=", "?q='a')&k=", "#t="]),
-)
-def test_no_part_of_a_url_that_can_hold_a_key_is_kept(base, query):
-    assume((base, query) not in {("h", "?"), ("h", "#t=")})  # not recognisably a URL
-    for secret in ("SECRET", "p@SECRET", "a/SECRET?SECRET"):
-        assert "SECRET" not in describe_error(ValueError(f"at {base}{query}{secret} x"))
-    assert "SECRET" not in describe_error(ValueError("https://u:p@SECRET@h/"))
+PIECES = st.text(alphabet="ab:/?#@&=%$'.", max_size=6)
+
+
+@given(PIECES, PIECES, st.sampled_from(["https", "postgres"]), PIECES)
+def test_no_part_of_a_url_that_can_hold_a_key_is_kept(before, after, scheme, tail):
+    secret = f"{before}SECRET{after}"
+    for url in (
+        f"{scheme}://user:{secret}@host/{tail}",
+        f"{scheme}://host/v1?{secret}",
+        f"{scheme}://host/v1?a={tail}&key={secret}",
+        f"{scheme}://host#token={secret}",
+        f"/v1?{secret}",
+        f"?key={secret}",
+    ):
+        assert "SECRET" not in describe_error(ValueError(f"failed at {url} today"))
+
+
+def test_a_path_in_an_error_is_kept_whole():
+    error = FileNotFoundError("no such file: '/ws/C#/issue#42.md'")
+
+    assert describe_error(error) == f"FileNotFoundError: {error}"
 
 
 def test_a_failed_run_keeps_its_checkpoint_and_resumes(tmp_path):
