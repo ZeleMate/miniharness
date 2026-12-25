@@ -182,4 +182,4 @@ def test_large_reads_are_truncated(box, tmp_path, monkeypatch):
 
     result = box.execute(call("read_file", path="big.txt"))
 
-    assert result == "x" * 10 + "\n[truncated: file is 50 characters]"
+    assert result == "x" * 10 + "\n[truncated: file is 50 bytes]"

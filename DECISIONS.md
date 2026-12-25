@@ -296,7 +296,7 @@ passes `client=` through as a kwarg, so tests still inject fakes.
   the file still contains it. Otherwise undo would silently destroy someone else's edit.
 
 ### D36. Failed calls become error text for the model and stay out of the history
-**Status:** accepted
+**Status:** accepted; the non-atomic write is closed by D240
 - **Why:** the model can recover from an error message. A failed call changed
   nothing, so there's nothing to undo. (`write_text` isn't atomic, so a crash halfway
   through a write is an accepted gap.)
@@ -1684,7 +1684,7 @@ from `agent.messages` afterwards.
 ## Corrections and hardening
 
 ### D213. Fixes from a full review of the code and the docs
-**Status:** accepted
+**Status:** accepted; the lost cost of a skipped refusal is closed by D242
 - **Overloaded Anthropic API wasn't transient.** The SDK raises `OverloadedError` for 529, and it is
   *not* a subclass of `InternalServerError`, so the comment "5xx, including overloaded" was wrong and an
   overloaded API neither fell back nor tripped the breaker. `transient_errors()` now lists it. **Still
@@ -1735,7 +1735,7 @@ from `agent.messages` afterwards.
 - **`HtmlReport` didn't escape a run's state.** The only trace field written into the page raw, in a
   `class` attribute and in the text. The harness only writes `done`/`stopped`, so only a hand-crafted
   trace file could inject; now it goes through `_e()` like everything else.
-- **Left as is:** `ConsolePrinter` prints model and tool text without stripping terminal escape
+- **Left as is** (both fixed later, in D241 and D244): `ConsolePrinter` prints model and tool text without stripping terminal escape
   sequences (lines are already cut to 80 characters and modern terminals limit the damage); a tool call
   whose arguments are JSON but not an object crashes `Team` instead of becoming an error message
   (robustness, not security).
@@ -1902,7 +1902,7 @@ from `agent.messages` afterwards.
   resolution is exactly what it was without them. **Cost:** a second lockfile.
 
 ### D226. Fixes made so the checks could pass
-**Status:** accepted
+**Status:** accepted; the ignored advisories are superseded by D238
 - **`Provider.model` is a read-only property in the protocol.** As a plain `model: str` it's a
   settable attribute, which the wrappers' delegating property doesn't satisfy. Code that reads `.model` is unaffected.
 - **`Agent.answer`** returns a finished run's answer (a stopped run's says why) and raises
@@ -1919,7 +1919,7 @@ from `agent.messages` afterwards.
   when an ignore goes stale.
 
 ### D227. Three more ignored `mcp` advisories in the CI tools
-**Status:** accepted
+**Status:** superseded by D238
 - **Context:** CVE-2026-116684, CVE-2026-116685 and CVE-2026-116686 (all `mcp` 1.29.0, fixed in
   1.30.0) can turn the `deps` job red without a commit. Semgrep 1.181.0 pins `mcp==1.29.0`, and so does
   1.182.1, its newest release, so no bump lets the fix in.
@@ -2005,7 +2005,7 @@ from `agent.messages` afterwards.
   code now, but it can still forge a model response, tool calls included.
 
 ### D232. Ignored `wcmatch` advisory in the CI tools
-**Status:** accepted
+**Status:** superseded by D238
 - **Context:** CVE-2026-132276 (GHSA-53pm-wgxf-c6qf, moderate; `wcmatch` 8.5.2, fixed in 11.2) turns
   `deps` and the OSV scan red. Semgrep 1.186.0 (pinned here, the newest release past the cooldown)
   and 1.187.0 both require `wcmatch~=8.3`, so no bump lets the fix in.
@@ -2037,7 +2037,7 @@ from `agent.messages` afterwards.
   config. The `main` ruleset still refuses force pushes there.
 
 ### D234. A second ignored `wcmatch` advisory in the CI tools
-**Status:** accepted
+**Status:** superseded by D238
 - **Context:** CVE-2026-141598 (GHSA-5fhc-4v76-7q52, moderate; `wcmatch` 8.5.2, fixed in 13.0.0) turns
   `deps` and the OSV scan red. Semgrep 1.190.0, its newest release, still requires `wcmatch~=8.3`.
 - **What it is:** the case D232's advisory left open: a ReDoS when a long untrusted path is matched
@@ -2047,7 +2047,7 @@ from `agent.messages` afterwards.
   **Revisit:** drop it once a Semgrep release allows `wcmatch>=13`.
 
 ### D235. Semgrep 1.190.0 retires the `opentelemetry-api` exceptions
-**Status:** accepted
+**Status:** accepted; what it still ignores is superseded by D238
 - **Context:** Semgrep 1.190.0 moves its pin from `opentelemetry-api~=1.37.0` to `~=1.45.2`, which
   has the fixes for CVE-2026-114603 (fixed in 1.45.1) and CVE-2026-126360 (fixed in 1.45.2).
 - **Chosen:** bump Semgrep and drop both ignores, in `ci-local.yml` and `.github/tools/osv-scanner.toml`,
@@ -2082,3 +2082,90 @@ from `agent.messages` afterwards.
 - **Chosen:** `.copier/`, as the template has it. The lock moves with its versions unchanged, and the
   `deps` job in `ci-local.yml` checks and audits it there.
 - **Closes:** the cost D236 named. Dependabot can open Copier's updates again.
+
+### D238. Override Semgrep's vulnerable pins instead of ignoring the advisories
+**Status:** accepted
+- **Context:** D226, D227, D232 and D234 ignored seven advisories in `mcp` 1.29.0 and `wcmatch` 8.5.2,
+  because Semgrep pins both and no release lifts the pins. The ignores had to be renewed by date.
+- **Options:** keep ignoring · uv's `override-dependencies`, which replaces a package's own requirement.
+- **Chosen:** override to `mcp>=1.30.0,<2` and `wcmatch>=13.0.0` in `ci/pyproject.toml`. Compared before
+  and after: the same findings on planted bugs, the same `--exclude` behavior, and no findings here.
+- **Also:** the `--ignore-vuln` list, `ci/osv-scanner.toml` and Dependabot's `mcp`/`wcmatch` ignores are
+  gone, so no audit in the repo has exceptions.
+- **Cost:** Semgrep runs with versions its authors don't test. Its MCP server, which CI never starts, is
+  the likeliest part to break. **Revisit:** drop each override once Semgrep allows the fixed version.
+
+### D239. Approvals and budgets fail closed on values that aren't what they should be
+**Status:** accepted
+- **Only `True` approves.** The chain tested truthiness, so an `async` approver called without `await`
+  returned a coroutine and approved everything, its own "no" included. Now it checks `is True`.
+- **A NaN budget is rejected.** `spent >= nan` is never true, so `--budget nan` meant no limit. Negative
+  limits are rejected too; `budget=None` stays the way to ask for no limit.
+- **A provider's price must be a finite number of at least 0.** Anything else counts as unknown, which
+  stops the budget (D48). A negative price would have refunded it.
+- **Cost:** an approver that returns a truthy non-bool, such as `1`, is now a "no".
+
+### D240. File tools refuse credentials, keep undo exact and never write halfway
+**Status:** accepted
+- **Protected paths.** `read_file` needs no approval, so with a project folder as the workspace an
+  injected instruction could send `.env` to the provider and into the trace. `resolve_in_workspace` now
+  refuses `.env` and its usual variants (not `.env.example`), key files, credential dotfiles, `.ssh` and `.git`, whose hooks
+  run code. It checks the path as given and as resolved, ignoring case. **Options:** ask before such reads (approvers
+  that always say yes don't help) · make the list configurable (not needed yet).
+- **Writes are atomic.** Text that can't be encoded (a lone surrogate) failed *after* the file was
+  truncated: the content was lost, and a failed call isn't in the history (D36), so undo couldn't help.
+- **Undo works on bytes.** Newline translation changed CRLF files on undo, and made a write containing
+  `\r\n` impossible to undo. Undo also refuses if a symlink now stands in the file's path.
+- **Reads are bounded** and only open regular files, so a huge file or a named pipe can't stall a run.
+- **Costs:** the list can't name every secret, so a dedicated workspace is still the real protection. An
+  overwrite of a file above 10 MB is refused. The truncation note gives bytes, not characters. Replacing
+  a file breaks its hard links and drops extended attributes, and needs a writable folder; its group is always kept, its
+  owner only where the system allows it.
+
+### D241. Tool arguments are checked against the schema before any policy runs
+**Status:** accepted
+- **Context:** the schema was only a hint to the model. `multiply(a="A", b=10**10)` is a read-only call,
+  so it ran without approval and repeated a string until memory ran out.
+- **Options:** the `jsonschema` package (complete, one more dependency) · a check in each tool (easy to
+  forget) · a small validator for the keywords the tools use.
+- **Chosen:** the last one, in the `Toolbox`, before the policy chain, so nobody is asked to approve a
+  call that can't run. The model gets the error as text. `Team` checks `send_message` the same way.
+- **Also:** the OpenAI adapter turns arguments that aren't JSON, NaN and infinite numbers, over-long ones, too
+  deep nesting, replies without choices and errors sent inside a stream into `MalformedResponseError`. They used to crash the run without
+  recording what the reply cost.
+  A reply with neither choices nor usage counts as free, so it can be retried within a budget. An error
+  with a code such as 401 or 402 is a `RequestRejectedError` instead: a fallback mustn't hide it. Both
+  adapters refuse arguments nested over 50 levels deep, which tracing and checkpoints can't copy.
+- **Tested** with Hypothesis too (a new dev dependency), as the Python rules ask for parsers.
+- **Cost:** other JSON Schema keywords are ignored; a tool that relies on one must check it itself.
+
+### D242. Any error a fallback chain gives up with carries what was billed
+**Status:** accepted. Closes the gap D213 left.
+- **Context:** if a skipped refusal was followed by an outage, its cost was lost. A sub-agent's error is
+  text to its parent (D131), so the parent could loop on it, spending what the budget never saw.
+- **Chosen:** the chain sets a `billed` attribute on the error and the `UsageTracker` reads it.
+  Configuration errors that leave the chain carry it too. If text had already arrived when the stream
+  broke, that reply's own cost is unknown, so the budget fails closed.
+- **Still open:** when a connection dies mid-reply, the provider may bill tokens nobody reported.
+  Counting that as unknown would let one network error stop every budgeted run.
+
+### D243. The checkpoint and trace stay outside the workspace, and what's written is private
+**Status:** accepted
+- **Context:** D214 kept only the cache out of the agent's reach. A checkpoint restores the whole
+  conversation, system prompt included, and a trace is the record of what the agent did.
+- **Chosen:** `Harness` refuses all three inside the workspace, also under another spelling on a
+  case-insensitive disk. A checkpoint's `model_calls` must be 0 or more, or it would lift `max_steps`.
+- **Private files:** checkpoints, cache entries, HTML reports and new traces are created with mode 0600.
+  The checkpoint's temporary file had a predictable name and followed a planted symlink; it no longer does.
+- **Cost:** `Harness(workspace=".", trace="run.jsonl")` now raises. A trace file that already exists keeps
+  its permissions.
+
+### D244. Model and tool text is stripped of terminal control characters
+**Status:** accepted. Reverses what D214 left as is.
+- **Context:** streamed text was never shortened, so a model repeating an injected file could write to the
+  clipboard (OSC 52), clear the screen or draw over an approval prompt.
+- **Chosen:** `printable()` spells out control and bidirectional characters. `ConsolePrinter`, the trace
+  summary and the examples use it. Events keep the original text: escaping belongs to the output, as in
+  `HtmlReport`, which also gets a Content-Security-Policy that blocks scripts.
+- **Also:** the default prompt says tool results are data, and `examples/stream.py` has a budget now.
+- **Cost:** code that prints an answer itself must call `printable()` itself.

@@ -9,6 +9,7 @@ _NUMBER_PAIR = {
     "type": "object",
     "properties": {"a": {"type": "number"}, "b": {"type": "number"}},
     "required": ["a", "b"],
+    "additionalProperties": False,
 }
 
 
@@ -33,6 +34,7 @@ class Multiply(Tool):
 class CurrentTime(Tool):
     name = "current_time"
     description = "Get the current UTC time as an ISO 8601 string."
+    parameters = {"type": "object", "properties": {}, "additionalProperties": False}
 
     def run(self) -> ToolResult:
         return ToolResult(datetime.now(UTC).isoformat())

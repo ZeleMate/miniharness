@@ -1,11 +1,13 @@
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
 import anthropic
 
 from miniharness.adapters.anthropic_messages import AnthropicMessagesAdapter
+from miniharness.errors import MalformedResponseError
 from miniharness.providers.registry import register_provider
 from miniharness.types import (
     Completed,
@@ -44,7 +46,8 @@ class AnthropicProvider:
         response = self.client.messages.create(
             model=self.model, max_tokens=self.max_tokens, **request
         )
-        result = self.adapter.from_wire(response)
+        with self._priced_errors():
+            result = self.adapter.from_wire(response)
         if result.usage is not None:
             result.usage = self.price(result.usage)
         return result
@@ -54,13 +57,26 @@ class AnthropicProvider:
     ) -> Iterator[StreamChunk]:
         request = self.adapter.to_wire(messages, tools)
         # The context manager closes the HTTP stream, even if the consumer stops early
-        with self.client.messages.stream(
-            model=self.model, max_tokens=self.max_tokens, **request
-        ) as stream:
+        with (
+            self._priced_errors(),
+            self.client.messages.stream(
+                model=self.model, max_tokens=self.max_tokens, **request
+            ) as stream,
+        ):
             for chunk in self.adapter.from_stream(stream):
                 if isinstance(chunk, Completed) and chunk.response.usage is not None:
                     chunk.response.usage = self.price(chunk.response.usage)
                 yield chunk
+
+    @contextmanager
+    def _priced_errors(self) -> Iterator[None]:
+        """A malformed reply is billed too, and the adapter only knows its tokens."""
+        try:
+            yield
+        except MalformedResponseError as e:
+            if e.usage is not None:
+                e.usage = self.price(e.usage)
+            raise
 
     def price(self, usage: Usage) -> Usage:
         prices = PRICES_PER_MTOK.get(self.model)

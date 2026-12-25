@@ -14,6 +14,7 @@ import argparse
 from dotenv import load_dotenv
 
 from miniharness import Agent, Harness, PlannerAgent, ReviewerAgent
+from miniharness.text import printable
 
 AGENT_TYPES = [Agent, PlannerAgent, ReviewerAgent]
 
@@ -45,9 +46,9 @@ def main() -> None:
                 answer = h.run(args.task)
             # One broken cell shouldn't hide the rest of the grid.
             except Exception as e:  # noqa: BLE001
-                print(f"{label}: failed: {type(e).__name__}: {e}\n")
+                print(printable(f"{label}: failed: {type(e).__name__}: {e}\n"))
                 continue
-            print(f"{label}: {answer.strip()}\n  {h.report()}\n")
+            print(printable(f"{label}: {answer.strip()}\n  {h.report()}\n"))
 
 
 if __name__ == "__main__":

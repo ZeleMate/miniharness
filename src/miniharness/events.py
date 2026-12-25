@@ -64,8 +64,9 @@ class TokenStreamed:
 class ToolCalled:
     call: ToolCall
     output: str
-    decision: Decision | None  # None: the tool doesn't exist, so no policy ran
-    failed: bool = False  # the tool ran and raised
+    # None: no policy ran, because the tool doesn't exist or its arguments are invalid
+    decision: Decision | None
+    failed: bool = False  # the tool raised, or its arguments were invalid
     agent: str = ""
     depth: int = 0
 

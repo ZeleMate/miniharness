@@ -17,3 +17,7 @@ package = false
 python-preference = "only-managed"
 # Same 7-day supply-chain cooldown as the app (see the root pyproject.toml).
 exclude-newer = "7 days"
+# Semgrep pins mcp==1.29.0 and wcmatch~=8.3, both with known vulnerabilities. CI only runs
+# `semgrep scan`, which works with the fixed versions (DECISIONS.md D238). Drop an override
+# once Semgrep's own requirement allows the fixed version.
+override-dependencies = ["mcp>=1.30.0,<2", "wcmatch>=13.0.0"]

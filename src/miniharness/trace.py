@@ -19,10 +19,13 @@ the nodes. The flip side: adding a node type touches every visitor.
 import argparse
 import html
 import json
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from miniharness.text import printable
 
 # --- Nodes ---------------------------------------------------------------------------
 
@@ -48,7 +51,7 @@ class ToolCallNode:
     name: str
     arguments: dict[str, Any]
     output: str
-    verdict: str | None  # None: unknown tool, no policy ran
+    verdict: str | None  # None: unknown tool or invalid arguments, no policy ran
     policy: str | None
     failed: bool
     children: list["RunNode"] = field(default_factory=list)  # sub-agent runs
@@ -288,8 +291,8 @@ class HtmlReport(TraceVisitor):
             f"{node.tool_calls} tool call(s)" if node.tool_calls else node.stop_reason
         )
         self.parts.append(
-            f"<div class='model'>model: {_e(what)} <span class='meta'>{node.input_tokens} in / "
-            f"{node.output_tokens} out · {_money(node.cost_usd)} · {node.duration_s:.1f}s</span></div>"
+            f"<div class='model'>model: {_e(what)} <span class='meta'>{_e(node.input_tokens)} in / "
+            f"{_e(node.output_tokens)} out · {_money(node.cost_usd)} · {node.duration_s:.1f}s</span></div>"
         )
 
     def visit_tool(self, node: ToolCallNode) -> None:
@@ -321,9 +324,10 @@ class HtmlReport(TraceVisitor):
         return _PAGE.format(title=_e(title), body="\n".join(self.parts))
 
 
-def _e(text: str) -> str:
+def _e(text: object) -> str:
     # Tool outputs and model text are untrusted: escape everything that reaches HTML
-    return html.escape(str(text), quote=True)
+    # Lone surrogates can't be written as UTF-8: "replace" shows them as "?"
+    return html.escape(str(text).encode("utf-8", "replace").decode(), quote=True)
 
 
 def _money(cost: float | None) -> str:
@@ -338,6 +342,7 @@ def _short(text: str, limit: int = 100) -> str:
 _PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>{title}</title>
 <style>
   :root {{ --bg:#fff; --fg:#1f2328; --muted:#656d76; --line:#d0d7de; --deny:#cf222e; --ok:#1a7f37; }}
@@ -365,11 +370,12 @@ def main() -> None:
     parser.add_argument("trace", help="a JSONL file written by JsonlTracer (--trace)")
     parser.add_argument("--html", help="write an HTML report here")
     args = parser.parse_args()
+    os.umask(0o077)  # a new report is private, like the trace it shows
 
     trace = load_trace(args.trace)
     summary = CostSummary()
     trace.accept(summary)
-    print(summary.table())
+    print(printable(summary.table()))
     if args.html:
         report = HtmlReport()
         trace.accept(report)

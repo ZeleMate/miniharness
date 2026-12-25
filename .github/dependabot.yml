@@ -63,15 +63,11 @@ updates:
     groups:
       ci-tools:
         patterns: ["*"]
-    # semgrep==1.190.0 pins these (opentelemetry-* ~=1.45.2 / ~=0.66b2, mcp==1.29.0,
-    # wcmatch~=8.3), so an update past the pins doesn't resolve and its job fails. The CVEs
-    # of mcp and wcmatch are accepted in ci-local.yml's CI-tools audit (DECISIONS.md D226,
-    # D227, D232, D234, D235). A Semgrep bump re-locks them; drop an entry once Semgrep
-    # stops pinning it.
+    # semgrep==1.190.0 pins opentelemetry-* (~=1.45.2 / ~=0.66b2), so an update past the
+    # pins doesn't resolve and its job fails. A Semgrep bump re-locks them; drop the entry
+    # once Semgrep stops pinning it. mcp and wcmatch are overridden instead (D238).
     ignore:
       - dependency-name: "opentelemetry-*"
-      - dependency-name: "mcp"
-      - dependency-name: "wcmatch"
     commit-message:
       prefix: ci
 

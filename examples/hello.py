@@ -26,6 +26,7 @@ from dotenv import load_dotenv
 
 from miniharness import Agent, Harness, PlannerAgent, ReviewerAgent
 from miniharness.providers import available_providers
+from miniharness.text import printable
 from miniharness.tools import MaxCalls
 from miniharness.types import ToolCall
 
@@ -122,16 +123,15 @@ def main() -> None:
     if not (
         args.stream and h.agent.state.name == "done"
     ):  # a streamed answer was already shown
-        print(f"\n{answer}")
-    print(f"\n{h.report()}")
+        print(f"\n{printable(answer)}")
+    print(f"\n{printable(h.report())}")
 
     if h.changes:
         print(f"\n{len(h.changes)} change(s) in ./{h.workspace}/")
         if args.rewind:
             for command in h.rewind():
-                print(
-                    f"  undid {command.tool.name}({command.call.arguments.get('path')})"
-                )
+                path = command.call.arguments.get("path")
+                print(printable(f"  undid {command.tool.name}({path})"))
 
 
 if __name__ == "__main__":

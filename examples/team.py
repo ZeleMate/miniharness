@@ -14,6 +14,7 @@ from miniharness.observers import ConsolePrinter
 from miniharness.prompts import SystemPromptBuilder
 from miniharness.providers import build_stack
 from miniharness.team import Team
+from miniharness.text import printable
 from miniharness.tools import Toolbox
 
 
@@ -68,7 +69,7 @@ def main() -> None:
     )
 
     result = team.run("writer", args.task)
-    print(f"\n{result}\n")
+    print(f"\n{printable(result)}\n")
     total = tracker.total
     cost = "unknown" if total.cost_usd is None else f"${total.cost_usd:.6f}"
     print(

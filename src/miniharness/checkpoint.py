@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from miniharness.storage import write_atomic
 from miniharness.tools import ToolMark
 from miniharness.types import Message, message_from_dict, message_to_dict
 
@@ -58,20 +59,21 @@ class Checkpoint:
     def from_dict(cls, data: dict[str, Any]) -> "Checkpoint":
         if data.get("version") != FORMAT_VERSION:
             raise ValueError(f"Unsupported checkpoint version {data.get('version')!r}")
-        mark = data["tool_mark"]
+        mark, model_calls = data["tool_mark"], data["model_calls"]
+        if type(model_calls) is not int or model_calls < 0:
+            # It counts toward max_steps: a negative number would lift that limit
+            raise ValueError(f"Invalid model_calls in checkpoint: {model_calls!r}")
         return cls(
             messages=tuple(message_from_dict(m) for m in data["messages"]),
             state=data["state"],
-            model_calls=data["model_calls"],
+            model_calls=model_calls,
             tool_mark=None if mark is None else ToolMark(**mark),
             created_at=data["created_at"],
         )
 
     def save(self, path: Path | str) -> None:
-        path = Path(path)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
-        tmp.replace(path)  # atomic: a crash mid-write never leaves half a checkpoint
+        # Atomic: a crash mid-write never leaves half a checkpoint
+        write_atomic(Path(path), json.dumps(self.to_dict(), indent=2).encode())
 
     @classmethod
     def load(cls, path: Path | str) -> "Checkpoint":

@@ -24,7 +24,7 @@ custom provider needs no global registration: `Harness("echo", registry=mine)`.
 """
 
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 
@@ -78,7 +78,8 @@ class Harness:
 
         - `budget`: USD limit for this harness (None: no limit). Unknown cost fails closed (D48).
         - `cache`: True for `.cache/llm`, or a directory. Development only (a hit is trusted, D231).
-        - `workspace`: file tools are added only when one is given, sandboxed to it.
+        - `workspace`: file tools are added only when one is given, sandboxed to it. The cache,
+          checkpoint and trace must be outside it (D243).
         - `approve`: tools with side effects are denied unless this is True or a callback (D176).
         - `policies`: extra policies checked before the default read-only/ask chain.
         - `tools`: replaces the default tool set (the workspace's file tools included).
@@ -92,8 +93,9 @@ class Harness:
             Path(".cache/llm") if cache is True else (Path(cache) if cache else None)
         )
         self.workspace = Path(workspace) if workspace is not None else None
-        if cache_dir is not None and self.workspace is not None:
-            _check_cache_outside(cache_dir, self.workspace)
+        trusted = {"cache": cache_dir, "checkpoint": checkpoint, "trace": trace}
+        if self.workspace is not None:
+            _check_outside(trusted, self.workspace)
         self.stack = build_stack(
             model,
             budget=budget,
@@ -111,6 +113,8 @@ class Harness:
 
         if self.workspace is not None:
             self.workspace.mkdir(parents=True, exist_ok=True)
+            # Again: only an existing folder shows that "WS" and "ws" are the same one
+            _check_outside(trusted, self.workspace)
         policy = default_policy(approver=_approver(approve))
         policy.policies[:0] = list(policies)
         # One bus for the agent and its tools, so ToolCalled is never silently lost (D98)
@@ -266,15 +270,35 @@ class Harness:
             self.checkpoint_path.unlink(missing_ok=True)
 
 
-def _check_cache_outside(cache_dir: Path, workspace: Path) -> None:
-    # A hit is trusted, so an agent that could write into the cache could forge a
-    # later model response, tool calls included (D214, D231). resolve() also catches
-    # symlinks.
-    if cache_dir.resolve().is_relative_to(workspace.resolve()):
-        raise ValueError(
-            f"The cache {str(cache_dir)!r} is inside the workspace {str(workspace)!r}: the agent's file tools "
-            "could forge a cached model response. Put the cache outside the workspace."
-        )
+_FORGERY = {
+    "cache": "a cached model response",  # a hit is trusted (D214, D231)
+    "checkpoint": "the conversation it restores, system prompt included",
+    "trace": "the record of what it did",
+}
+
+
+def _check_outside(trusted: Mapping[str, str | Path | None], workspace: Path) -> None:
+    # The harness trusts these files, so the agent must not be able to write them
+    for what, path in trusted.items():
+        if path is not None and _is_inside(Path(path), workspace):
+            raise ValueError(
+                f"The {what} {str(path)!r} is inside the workspace {str(workspace)!r}: the agent's file tools "
+                f"could forge {_FORGERY[what]}. Put the {what} outside the workspace."
+            )
+
+
+def _is_inside(path: Path, folder: Path) -> bool:
+    folder = folder.resolve()
+    # Where a symlink points, and where it is: saving a checkpoint replaces the link
+    for place in (path.resolve(), path.parent.resolve() / path.name):
+        if place.is_relative_to(folder):
+            return True
+        # Same folder, other spelling: macOS and Windows ignore case, resolve() keeps it
+        if folder.exists() and any(
+            p.exists() and p.samefile(folder) for p in (place, *place.parents)
+        ):
+            return True
+    return False
 
 
 def _approver(approve: Approve) -> Callable[[ToolCall], bool] | None:
