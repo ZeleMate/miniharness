@@ -2,6 +2,7 @@
 
 import codecs
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,14 +18,13 @@ MAX_UNDO_BYTES = 10_000_000  # an overwrite keeps the old content in memory for 
 _PROTECTED_NAMES = {
     ".git",
     ".ssh",
-    ".env",
-    ".envrc",
     ".git-credentials",
     ".netrc",
     ".npmrc",
     ".pypirc",
 }
 _PROTECTED_SUFFIXES = (".pem", ".key")
+_ENV_FILE = re.compile(r"\.env(rc)?(?![a-z])|.*\.env$")  # .env, .env-prod, prod.env
 
 
 def resolve_in_workspace(workspace: Path, path: str) -> Path:
@@ -55,7 +55,7 @@ def _is_protected(relative: Path) -> bool:
 def _is_protected_name(name: str) -> bool:
     return (
         name in _PROTECTED_NAMES
-        or (name.startswith(".env.") and name != ".env.example")
+        or (_ENV_FILE.match(name) is not None and name != ".env.example")
         or name.endswith(_PROTECTED_SUFFIXES)
     )
 

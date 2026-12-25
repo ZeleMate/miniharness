@@ -20,16 +20,20 @@ _TYPES: dict[str, type | tuple[type, ...]] = {
 }
 
 
-def check_arguments(schema: dict[str, Any], value: Any, where: str = "") -> None:
+def check_arguments(schema: Any, value: Any, where: str = "") -> None:
     """Raise TypeError or ValueError, naming the argument, if `value` breaks `schema`."""
     label = where or "arguments"
+    if schema is True:  # JSON Schema's "anything goes"
+        return
+    if not isinstance(schema, dict):  # False allows nothing; the rest isn't a schema
+        raise TypeError(f"{label} isn't allowed by the schema {schema!r}")
     if (expected := schema.get("type")) is not None:
         names = [expected] if isinstance(expected, str) else expected
         if not any(_is_a(value, name) for name in names):
             raise TypeError(
                 f"{label} must be {' or '.join(names)}, not {type(value).__name__}"
             )
-    if "enum" in schema and value not in schema["enum"]:
+    if "enum" in schema and not any(_same(value, option) for option in schema["enum"]):
         raise ValueError(f"{label} must be one of {schema['enum']}")
     if isinstance(value, dict):
         properties = schema.get("properties", {})
@@ -52,4 +56,10 @@ def _is_a(value: Any, name: str) -> bool:
         return False  # NaN and Infinity aren't JSON, so they can't be replayed
     if name not in _TYPES:
         raise ValueError(f"the schema has an unknown type {name!r}")  # fail closed
+    if name == "integer" and isinstance(value, float):
+        return value.is_integer()  # JSON has one number type, so 3.0 is an integer
     return isinstance(value, _TYPES[name])
+
+
+def _same(value: Any, option: Any) -> bool:
+    return isinstance(value, bool) == isinstance(option, bool) and value == option

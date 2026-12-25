@@ -50,6 +50,7 @@ workspace/
 .coverage
 .mypy_cache/
 .ruff_cache/
+.hypothesis/
 
 # Local-only files that can hold machine paths (the agent's system prompt
 # includes the working directory, so traces and checkpoints do too).

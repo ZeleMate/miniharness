@@ -18,10 +18,13 @@ def write_atomic(
     permissions of the file being replaced.
     """
     tmp = path.with_name(f".{secrets.token_hex(8)}.tmp")
+    keep_mode = keep_mode and path.exists()
+    if keep_mode:
+        mode = PRIVATE  # until the copy below: the old file may have been private too
     try:
         with open(tmp, "xb", opener=lambda p, flags: os.open(p, flags, mode)) as f:
             f.write(data)
-        if keep_mode and path.exists():
+        if keep_mode:
             shutil.copymode(path, tmp)
         tmp.replace(path)
     except BaseException:

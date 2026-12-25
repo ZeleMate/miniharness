@@ -2,11 +2,13 @@ import os
 from collections.abc import Iterator
 from typing import Any
 
+import openai
 from openai import OpenAI
 
 from miniharness.adapters.openai_chat import OpenAIChatAdapter
+from miniharness.errors import MalformedResponseError
 from miniharness.providers.registry import register_provider
-from miniharness.types import LLMResponse, Message, StreamChunk, ToolSpec
+from miniharness.types import LLMResponse, Message, StreamChunk, ToolSpec, Usage
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -43,8 +45,25 @@ class OpenRouterProvider:
             },  # otherwise a stream reports no usage
             **request,
         )
+        received = False
+
+        def chunks() -> Iterator[Any]:
+            nonlocal received
+            for chunk in response:
+                received = True
+                yield chunk
+
         try:
-            yield from self.adapter.from_stream(response)
+            yield from self.adapter.from_stream(chunks())
+        except openai.APIError as e:
+            if type(e) is not openai.APIError:
+                raise  # a connection or HTTP error: transient_errors() knows those
+            # An error sent inside a 200 stream, e.g. the upstream model went down. Once
+            # chunks have arrived something was generated, at a cost nobody reported
+            raise MalformedResponseError(
+                f"The stream failed: {e.message}",
+                Usage(cost_usd=None if received else 0.0),
+            ) from e
         finally:
             # Runs when the consumer stops early, too: don't leave the connection open
             close = getattr(response, "close", None)

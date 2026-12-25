@@ -1,14 +1,20 @@
 """Regression tests for the security review (DECISIONS.md D238-D244)."""
 
+import contextlib
 import io
 import json
 import os
 import stat
+import unicodedata
 from types import SimpleNamespace as NS
 
+import httpx2
+import openai
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from miniharness import Agent, Harness, LLMResponse, Message, ToolCall
+from miniharness import Agent, Harness, LLMResponse, Message, ToolCall, storage
 from miniharness.adapters.openai_chat import OpenAIChatAdapter
 from miniharness.checkpoint import Checkpoint
 from miniharness.errors import BudgetExceeded, MalformedResponseError
@@ -19,9 +25,11 @@ from miniharness.providers import (
     DiskCache,
     FallbackChain,
     MockProvider,
+    OpenRouterProvider,
     UsageTracker,
     build_stack,
 )
+from miniharness.providers.streaming import collect
 from miniharness.storage import write_atomic
 from miniharness.team import Team
 from miniharness.text import printable
@@ -68,6 +76,11 @@ def box(tmp_path):
         "sub/.git/hooks/pre-commit",
         ".ssh/id_ed25519",
         ".env/production",
+        ".env-prod",
+        ".env_local",
+        ".env~",
+        ".envrc",
+        "prod.env",
         ".git-credentials",
     ],
 )
@@ -93,7 +106,7 @@ def test_a_symlink_with_a_harmless_name_doesnt_expose_a_protected_file(box, tmp_
 
 
 def test_the_env_example_and_lookalikes_stay_readable(box, tmp_path):
-    for name in (".env.example", "env", "keyboard", ".gitignore"):
+    for name in (".env.example", "env", ".envoy", "keyboard", ".gitignore"):
         (tmp_path / name).write_text("fine")
         assert box.execute(call("read_file", path=name)) == "fine"
 
@@ -147,6 +160,22 @@ def test_undo_restores_the_exact_bytes_and_permissions(box, tmp_path):
 
     assert file.read_bytes() == b"one\r\ntwo\r\n"
     assert stat.S_IMODE(file.stat().st_mode) == 0o750
+
+
+def test_a_private_file_is_never_readable_by_others_while_replaced(
+    box, tmp_path, monkeypatch
+):
+    (tmp_path / "a.txt").write_text("old")
+    (tmp_path / "a.txt").chmod(0o600)
+    before_copy = []
+
+    def spy(source, tmp):
+        before_copy.append(stat.S_IMODE(tmp.stat().st_mode))
+
+    monkeypatch.setattr(storage.shutil, "copymode", spy)
+    box.execute(call("write_file", path="a.txt", content="new"))
+
+    assert before_copy == [0o600]
 
 
 def test_undo_doesnt_follow_a_symlink_put_there_later(box, tmp_path_factory, tmp_path):
@@ -216,6 +245,40 @@ SCHEMA = {
 
 def test_valid_arguments_pass():
     check_arguments(SCHEMA, {"n": 1, "mode": "a", "tags": ["x", None]})
+    check_arguments(SCHEMA, {"n": 3.0})  # JSON doesn't tell 3 and 3.0 apart
+    check_arguments({"properties": {"x": True}, "items": True}, {"x": object()})
+
+
+@pytest.mark.parametrize("schema", [False, "string", None])
+def test_a_schema_that_allows_nothing_or_isnt_one_fails_closed(schema):
+    with pytest.raises(TypeError, match="x isn't allowed"):
+        check_arguments({"properties": {"x": schema}}, {"x": 1})
+
+
+def test_an_enum_keeps_booleans_and_numbers_apart():
+    with pytest.raises(ValueError, match="one of"):
+        check_arguments({"enum": [0, 1]}, True)
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats() | st.text(),
+    lambda inner: (
+        st.lists(inner, max_size=3)
+        | st.dictionaries(
+            st.text(max_size=3)
+            | st.sampled_from(["type", "enum", "items", "properties"]),
+            inner,
+            max_size=3,
+        )
+    ),
+    max_leaves=15,
+)
+
+
+@given(schema=JSON, value=JSON)
+def test_no_schema_or_value_raises_anything_unexpected(schema, value):
+    with contextlib.suppress(TypeError, ValueError):
+        check_arguments(schema, value)
 
 
 @pytest.mark.parametrize(
@@ -225,6 +288,7 @@ def test_valid_arguments_pass():
         ({}, "missing n"),
         ({"n": True}, "n must be integer"),
         ({"n": float("nan")}, "n must be integer"),
+        ({"n": 3.5}, "n must be integer"),
         ({"n": 1, "mode": "c"}, "mode must be one of"),
         ({"n": 1, "tags": ["x", 2]}, r"tags\[1\] must be string or null"),
         ({"n": 1, "extra": 1}, "unexpected 'extra'"),
@@ -254,17 +318,30 @@ def wire(arguments, cost=0.01, choices=True):
     [
         "[" * 200_000,
         '{"a": ' + "9" * 5000 + "}",
-        "[1]",
-        "null",
         '{"a": NaN}',
         '{"a": 1e999}',
     ],
-    ids=["deep", "long number", "list", "null", "NaN", "overflow"],
+    ids=["deep", "long number", "NaN", "overflow"],
 )
 def test_bad_tool_arguments_are_a_billed_malformed_reply(arguments):
     with pytest.raises(MalformedResponseError) as e:
         OpenAIChatAdapter().from_wire(wire(arguments))
     assert e.value.usage == Usage(1, 1, 0.01)
+
+
+@given(st.text() | JSON.map(json.dumps))
+def test_arguments_are_replayable_json_or_a_malformed_reply(arguments):
+    with contextlib.suppress(MalformedResponseError):
+        reply = OpenAIChatAdapter().from_wire(wire(arguments))
+        json.dumps(reply.message.tool_calls[0].arguments, allow_nan=False)
+
+
+def test_null_means_no_arguments_and_a_list_is_reported_to_the_model(box):
+    [null] = OpenAIChatAdapter().from_wire(wire("null")).message.tool_calls
+    [items] = OpenAIChatAdapter().from_wire(wire("[1]")).message.tool_calls
+
+    assert null.arguments == {}
+    assert box.execute(items) == "Error: TypeError: arguments must be object, not list"
 
 
 def test_a_reply_without_choices_is_malformed():
@@ -273,14 +350,60 @@ def test_a_reply_without_choices_is_malformed():
     assert e.value.usage == Usage(1, 1, 0.01)
 
 
-@pytest.mark.parametrize("streamed", [False, True])
-def test_an_upstream_failure_reported_as_a_200_is_free_and_says_why(streamed):
-    failed = NS(choices=None, usage=None, error={"message": "upstream down"})
-    adapter = OpenAIChatAdapter()
+def test_a_stream_without_choices_is_malformed():
+    with pytest.raises(MalformedResponseError, match="no choices"):
+        list(OpenAIChatAdapter().from_stream([]))
 
+
+def openrouter(body, status=200):
+    """The real SDK on a fake transport, so its own error handling is in the test."""
+    kind = "text/event-stream" if body.startswith("data:") else "application/json"
+    transport = httpx2.MockTransport(
+        lambda _: httpx2.Response(status, text=body, headers={"content-type": kind})
+    )
+    client = openai.OpenAI(
+        api_key="test",
+        base_url="https://example.invalid",
+        max_retries=0,
+        http_client=httpx2.Client(transport=transport),
+    )
+    return OpenRouterProvider("some/model", client)
+
+
+FAILED = json.dumps({"error": {"message": "upstream down"}})
+CHUNK = json.dumps({"choices": [{"index": 0, "delta": {"content": "hi"}}]})
+
+
+def test_an_upstream_failure_reported_as_a_200_is_free_and_says_why():
     with pytest.raises(MalformedResponseError, match="upstream down") as e:
-        list(adapter.from_stream([failed])) if streamed else adapter.from_wire(failed)
+        openrouter(FAILED).complete([], {})
     assert e.value.usage == Usage(cost_usd=0.0)  # so a budget allows the retry
+
+
+@pytest.mark.parametrize(
+    ("body", "cost"),
+    [
+        (f"data: {FAILED}\n\n", 0.0),
+        (f"data: {CHUNK}\n\ndata: {FAILED}\n\n", None),
+    ],
+    ids=["before any text", "after text"],
+)
+def test_an_error_inside_a_stream_is_malformed(body, cost):
+    with pytest.raises(MalformedResponseError, match="upstream down") as e:
+        list(openrouter(body).stream([], {}))
+    assert e.value.usage.cost_usd == cost
+
+
+def test_an_error_inside_a_stream_falls_back():
+    backup = MockProvider([reply("from the backup")])
+    chain = FallbackChain([openrouter(f"data: {FAILED}\n\n"), backup])
+
+    assert collect(chain.stream([], {})).message.content == "from the backup"
+
+
+def test_an_http_error_on_a_stream_is_left_alone():
+    with pytest.raises(openai.AuthenticationError):
+        list(openrouter("{}", status=401).stream([], {}))
 
 
 @pytest.mark.parametrize("cost", [-1.0, float("nan"), float("inf"), "0", True])
@@ -381,7 +504,17 @@ def test_an_outer_chain_keeps_what_a_failed_inner_chain_was_billed():
 
 def test_printable_spells_out_controls_and_keeps_text():
     assert printable("a\tb\r\nc é 👩‍💻") == "a\tb\nc é 👩‍💻"
-    assert printable("\x1b[2J\x9b\r\u202e\ud800") == r"\x1b[2J\x9b\r\u202e\ud800"
+    assert printable("\x1b[2J\x9b\u202e\ud800") == r"\x1b[2J\x9b\u202e\ud800"
+    assert printable("a\r") + printable("\nb") == "a\nb"  # split across two tokens
+
+
+@given(st.text(st.characters()))
+def test_printable_output_is_safe_and_stable(text):
+    shown = printable(text)
+
+    shown.encode("utf-8")
+    assert not [c for c in shown if unicodedata.category(c) == "Cc" and c not in "\n\t"]
+    assert printable(shown) == shown
 
 
 def test_the_console_printer_neutralizes_escape_sequences():

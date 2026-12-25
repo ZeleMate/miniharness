@@ -14,8 +14,10 @@ def printable(text: str) -> str:
 
     Model and tool output can contain terminal escape sequences that clear the screen,
     fake a prompt or write to the clipboard. Spelled out, they show up and do nothing.
+    A carriage return is dropped: it's half of a Windows line ending, and the other half
+    can arrive in the next streamed token.
     """
     return _UNPRINTABLE.sub(
         lambda m: m.group().encode("unicode_escape").decode("ascii"),
-        text.replace("\r\n", "\n"),
+        text.replace("\r", ""),
     )

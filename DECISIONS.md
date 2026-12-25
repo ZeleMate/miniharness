@@ -2119,10 +2119,11 @@ from `agent.messages` afterwards.
   forget) · a small validator for the keywords the tools use.
 - **Chosen:** the last one, in the `Toolbox`, before the policy chain, so nobody is asked to approve a
   call that can't run. The model gets the error as text. `Team` checks `send_message` the same way.
-- **Also:** the OpenAI adapter turns arguments that aren't a JSON object, NaN, over-long numbers, too deep
-  nesting and replies without choices into `MalformedResponseError`. They used to crash the run without
+- **Also:** the OpenAI adapter turns arguments that aren't JSON, NaN and infinite numbers, over-long ones, too
+  deep nesting, replies without choices and errors sent inside a stream into `MalformedResponseError`. They used to crash the run without
   recording what the reply cost.
   A reply with neither choices nor usage counts as free, so it can be retried within a budget.
+- **Tested** with Hypothesis too (a new dev dependency), as the Python rules ask for parsers.
 - **Cost:** other JSON Schema keywords are ignored; a tool that relies on one must check it itself.
 
 ### D242. Any error a fallback chain gives up with carries what was billed

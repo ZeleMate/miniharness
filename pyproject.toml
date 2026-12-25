@@ -18,6 +18,7 @@ Repository = "https://github.com/ZeleMate/miniharness"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.177.1",
     "mypy>=2.4.0",
     "pytest>=8",
     "pytest-cov>=7.1.0",

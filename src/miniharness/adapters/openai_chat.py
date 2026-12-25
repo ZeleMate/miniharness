@@ -68,9 +68,7 @@ class OpenAIChatAdapter:
         finish_reason = None
         usage = None
         answered = False
-        error = None
         for chunk in chunks:
-            error = getattr(chunk, "error", None) or error
             if getattr(chunk, "usage", None) is not None:
                 usage = self._usage(chunk)
             if not chunk.choices:
@@ -89,7 +87,7 @@ class OpenAIChatAdapter:
                     call[2] += tc.function.arguments or ""
             finish_reason = choice.finish_reason or finish_reason
         if not answered:
-            raise _no_choices(usage, error)
+            raise _no_choices(usage)
         ordered = [(call[0], call[1], call[2]) for _, call in sorted(calls.items())]
         yield Completed(self._response("".join(text), ordered, finish_reason, usage))
 
@@ -163,21 +161,22 @@ class OpenAIChatAdapter:
         return {"role": m.role, "content": m.content}
 
 
-def _no_choices(usage: Usage | None, error: Any) -> MalformedResponseError:
+def _no_choices(usage: Usage | None, error: Any = None) -> MalformedResponseError:
     # OpenRouter reports some upstream failures as a 200 without choices. With no usage
     # either, nothing was generated: that's free, not unknown, so a retry may follow
+    why = f": {error}" if error else ""
     return MalformedResponseError(
-        f"The reply has no choices (error: {error})", usage or Usage(cost_usd=0.0)
+        f"The reply has no choices{why}", usage or Usage(cost_usd=0.0)
     )
 
 
-def _arguments(text: str | None) -> dict[str, Any]:
+def _arguments(text: str | None) -> Any:
     arguments = json.loads(
         text or "{}", parse_constant=_reject_constant, parse_float=_finite
     )
-    if not isinstance(arguments, dict):
-        raise ValueError(f"expected an object, not {type(arguments).__name__}")  # noqa: TRY004
-    return arguments
+    # Some servers send null for "no arguments". Anything else that isn't an object goes
+    # on to the Toolbox, which tells the model, so it can correct the call (D241)
+    return {} if arguments is None else arguments
 
 
 def _reject_constant(name: str) -> None:
