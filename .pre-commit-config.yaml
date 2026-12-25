@@ -1,4 +1,5 @@
-# Runs with `pre-commit` or `prek`. Every rev is a full commit SHA (update with `pre-commit autoupdate --freeze`).
+# Runs with `pre-commit` or `prek`. Every rev is a full commit SHA; Dependabot moves it and its
+# version comment (by hand: `pre-commit autoupdate --freeze`).
 # CI runs this file too (job `repo-lint`), skipping the local-toolchain hooks that language jobs already cover.
 default_install_hook_types: [pre-commit]
 repos:

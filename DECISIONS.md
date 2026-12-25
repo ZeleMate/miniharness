@@ -2072,3 +2072,13 @@ from `agent.messages` afterwards.
   it, so its security update could never resolve (D234).
 - **Cost:** a third lockfile, and Copier's updates are still refused until the template moves its
   folder too.
+
+### D237. Copier's lock moves from `.github/tools` to `.copier/`
+**Status:** accepted
+- **Context:** D236 moved this repo's own tools and left Copier behind, because the template owned
+  that folder. Template v3.0.0 moves it (ZeleMate/repo-template#180), for the same reason.
+- **Options:** take the template's folder · put Copier in `ci/` with the other tools (the template's
+  scripts and later updates expect `.copier/`).
+- **Chosen:** `.copier/`, as the template has it. The lock moves with its versions unchanged, and the
+  `deps` job in `ci-local.yml` checks and audits it there.
+- **Closes:** the cost D236 named. Dependabot can open Copier's updates again.

@@ -34,14 +34,14 @@ jobs:
         run: |
           uv lock --check
           uv lock --check --project ci
-          uv lock --check --project .github/tools
+          uv lock --check --project .copier
       - name: Known vulnerabilities in the app and dev dependencies (no exceptions)
         run: |
           uv export --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/app.txt"
           uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/app.txt"
       - name: Known vulnerabilities in the template's Copier lock (no exceptions)
         run: |
-          uv export --project .github/tools --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/copier.txt"
+          uv export --project .copier --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/copier.txt"
           uv run --no-build --project ci pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/copier.txt"
       # The CI tools only. Semgrep pins mcp exactly, so it can't be upgraded until
       # Semgrep moves. All are in code `semgrep scan` never runs: MCP's HTTP server,

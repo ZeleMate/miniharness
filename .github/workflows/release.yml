@@ -2,11 +2,16 @@ name: Release
 
 # release-please keeps a release PR open from Conventional Commit titles; merging it tags and releases.
 # It needs a RELEASE_PLEASE_TOKEN secret (fine-grained PAT on this repo: contents + pull requests
-# read/write). GITHUB_TOKEN can't do it: the bootstrap stops Actions from opening PRs, and PRs it
-# opens wouldn't trigger CI, so the release PR's ci-ok check would never run.
+# read/write). GITHUB_TOKEN can't do it: the bootstrap stops Actions from opening PRs. Even if it
+# could, CI on those PRs, ci-ok included, would wait until someone approves the runs.
 #
-# Releases are created as drafts (with their tag) and published by the sbom job once the SBOM
-# is attached: an immutable release can't take assets after it is published.
+# Releases are created as drafts (with their tag) and published by the publish-release job once the
+# SBOM is attached: an immutable release can't take assets after it is published.
+#
+# Building and publishing are separate jobs. Building runs the project's dependencies and build
+# scripts, so a build job can only read the repo. A job that can publish, sign or write to the repo
+# takes the built files from it and runs none of that code, so a compromised dependency can't take
+# its credentials.
 on:
   push:
     branches: [main]
@@ -21,10 +26,7 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
+    permissions: {}  # the action uses RELEASE_PLEASE_TOKEN for everything
     outputs:
       any: ${{ steps.rp.outputs.releases_created }}
       python: ${{ steps.rp.outputs['release_created'] }}
@@ -51,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -63,6 +65,23 @@ jobs:
           output-file: sbom.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sbom
+          path: sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    needs: [release-please, sbom]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: sbom
       - name: Attach the SBOM, then publish the draft release(s)
         env:
           GH_TOKEN: ${{ github.token }}
