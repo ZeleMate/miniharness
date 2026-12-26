@@ -1,8 +1,11 @@
 name: Dependabot automerge
 
 # Turns on auto-merge for Dependabot PRs that are minor or patch updates. The merge still waits
-# for the merge gate (ci-ok), which the ruleset requires. Anything else stays manual, and so does claude-code-action: it runs
-# with the repo's Claude token and may comment on PRs, and the Claude review skips Dependabot's PRs.
+# for the merge gate (ci-ok), which the ruleset requires. Anything else stays manual, and so does every
+# third-party action that is handed a credential, because the merge gate never runs it and the Claude
+# review skips Dependabot's PRs: claude-code-action (the Claude token), release-please-action
+# (RELEASE_PLEASE_TOKEN) and the PyPI and crates.io publishers (they publish as this repo).
+# dependabot.yml groups them apart, so they don't hold up the other actions.
 # It merges the way the repo allows: the methods the repo settings and every ruleset on the
 # base branch permit, preferring squash, then a merge commit, then rebase.
 # Kept in this repo, not in the central workflow repo, because it holds write permissions.
@@ -30,6 +33,9 @@ jobs:
         if: >-
           contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
           && !contains(steps.metadata.outputs.dependency-names, 'anthropics/claude-code-action')
+          && !contains(steps.metadata.outputs.dependency-names, 'googleapis/release-please-action')
+          && !contains(steps.metadata.outputs.dependency-names, 'pypa/gh-action-pypi-publish')
+          && !contains(steps.metadata.outputs.dependency-names, 'rust-lang/crates-io-auth-action')
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}

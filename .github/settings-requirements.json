@@ -159,7 +159,7 @@
       "name": "Dependabot malware alerts (Settings, Advanced Security)"
     },
     {
-      "name": "Pre-commit hooks installed in each clone (uvx pre-commit install)"
+      "name": "Pre-commit hooks installed in each clone (command in docs/SETUP.md)"
     }
   ]
 }
