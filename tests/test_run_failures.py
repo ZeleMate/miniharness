@@ -426,25 +426,23 @@ def test_no_part_of_a_url_that_can_hold_a_key_is_kept(before, after, scheme, tai
     secret = f"{before}SECRET{after}"
     for url in (
         f"{scheme}://user:{secret}@host/{tail}",
+        f"{scheme}://{secret}@host/@types/{tail}",
+        f"{scheme}://abc/{secret}@host/{tail}",
         f"{scheme}://host/v1?{secret}",
         f"{scheme}://host/v1?a={tail}&key={secret}",
         f"{scheme}://host#token={secret}",
         f"/v1?{secret}",
         f"/v1#token={secret}",
         f"/v1#token={secret}?x=1",
+        f"/v1#frag?{secret}",
+        f"/callback#/access_token={secret}",
         f"?key={secret}",
     ):
         assert "SECRET" not in describe_error(ValueError(f"failed at {url} today"))
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "no such file: '/ws/C#/lr=0.1/issue#42.md'",
-        "404 for https://registry.npmjs.org/@types/node",
-    ],
-)
-def test_ordinary_paths_and_urls_in_an_error_are_kept_whole(text):
+def test_a_path_in_an_error_is_kept_whole():
+    text = "no such file: '/ws/C#/lr=0.1/issue#42.md'"
     assert describe_error(ValueError(text)) == f"ValueError: {text}"
 
 

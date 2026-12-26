@@ -1768,8 +1768,9 @@ from `agent.messages` afterwards.
 - **What the event says:** the error's type and text, minus the parts of a URL that can hold an API key: its
   query, its fragment and its user info. Failed tool calls and the fallback chain's notes go through the same
   filter (`describe_error`). When it isn't clear where the user info ends, the whole URL goes.
-- **The filter is best effort:** a secret elsewhere in the text, after a space inside a URL, or in user info
-  without a scheme (`user:password@host`) is still saved. A trace stays private data (D243).
+- **The filter is best effort:** a secret elsewhere in the text, after a space inside a URL, in user info
+  without a scheme (`user:password@host`), or in a `#/path` under a name that doesn't look like a key's is
+  still saved. A trace stays private data (D243).
 - **`BaseException`, not `Exception`:** Ctrl-C ends a step like any error does, and it is re-raised.
 - **Costs:** "failed" is a flag next to the state, not a state. Retrying a step that failed halfway through
   its tool calls runs the earlier calls again (at-least-once, as in D117).

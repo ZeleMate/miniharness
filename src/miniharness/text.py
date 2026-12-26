@@ -9,9 +9,16 @@ _UNPRINTABLE = re.compile(
 )
 
 _URL = re.compile(r"://(\S+)")
-# Without a scheme: `/path?anything` and `?key=...` or `#key=...`. Not every `#`,
-# because it is also a normal character in a file name.
-_QUERY = re.compile(r"(/[^\s?#/]*)\?\S+|\?[^\s=?]*=\S*|#[^\s=?#/]*=\S*")
+# Without a scheme: `/path?anything`, and `?key=...` or `#key=...`. `#` is also a normal
+# character in a path (`/C#/lr=0.1`), so past a `/` only a name like `token=` counts.
+# The 500 keeps a long text without spaces from taking quadratic time.
+_QUERY = re.compile(
+    r"(/[^\s?#/]*)(?:#[^\s?]{0,500})?\?\S+"
+    r"|\?[^\s=?]*=\S*"
+    r"|#[^\s=?#/]*=\S*"
+    r"|#[^\s#]{0,500}?(?:token|key|secret|password|code|sig)[^\s=#]*=\S*",
+    re.IGNORECASE,
+)
 
 
 def printable(text: str) -> str:
@@ -42,10 +49,7 @@ def _without_credentials(url: re.Match[str]) -> str:
     # Real passwords contain unescaped `/`, `?`, `#` and `@`, so when it isn't clear
     # where the user info ends, nothing is kept: a lost host name beats a leaked key
     user_info, at, rest = url[1].rpartition("@")
-    first, slash, _ = user_info.partition("/")
-    if re.search(r"[?#]", user_info) or (slash and ":" in first):
+    if re.search(r"[?#]", user_info):
         return "://..."
-    if slash:  # `https://host/@types/node`: the @ is part of the path
-        user_info, at, rest = "", "", url[1]
     kept = re.split(r"[?#]", rest, maxsplit=1)[0]
     return f"://{'...@' if at else ''}{kept}{'?...' if kept != rest else ''}"
