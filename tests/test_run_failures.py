@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 
 from miniharness import Agent, Harness, LLMResponse, Message, PlannerAgent, ToolCall
 from miniharness.adapters import AnthropicMessagesAdapter
+from miniharness.errors import MalformedResponseError
 from miniharness.events import (
     EventBus,
     ModelCalled,
@@ -429,15 +430,31 @@ def test_no_part_of_a_url_that_can_hold_a_key_is_kept(before, after, scheme, tai
         f"{scheme}://host/v1?a={tail}&key={secret}",
         f"{scheme}://host#token={secret}",
         f"/v1?{secret}",
+        f"/v1#token={secret}",
+        f"/v1#token={secret}?x=1",
         f"?key={secret}",
     ):
         assert "SECRET" not in describe_error(ValueError(f"failed at {url} today"))
 
 
-def test_a_path_in_an_error_is_kept_whole():
-    error = FileNotFoundError("no such file: '/ws/C#/issue#42.md'")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "no such file: '/ws/C#/lr=0.1/issue#42.md'",
+        "404 for https://registry.npmjs.org/@types/node",
+    ],
+)
+def test_ordinary_paths_and_urls_in_an_error_are_kept_whole(text):
+    assert describe_error(ValueError(text)) == f"ValueError: {text}"
 
-    assert describe_error(error) == f"FileNotFoundError: {error}"
+
+def test_the_fallback_note_in_a_report_holds_no_key_either():
+    broken = MockProvider([MalformedResponseError("https://h/v1?key=SECRET")])
+    h = Harness(broken, fallback=MockProvider([say("ok")]), console=False)
+    h.run("x")
+
+    assert "fell back" in h.report()
+    assert "SECRET" not in h.report()
 
 
 def test_a_failed_run_keeps_its_checkpoint_and_resumes(tmp_path):
