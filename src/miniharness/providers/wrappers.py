@@ -33,6 +33,7 @@ from miniharness.providers.base import Provider
 from miniharness.providers.proxies import LazyProvider
 from miniharness.providers.streaming import as_stream, stream_from
 from miniharness.storage import write_atomic
+from miniharness.text import describe_error
 from miniharness.types import (
     Completed,
     LLMResponse,
@@ -364,7 +365,7 @@ class FallbackChain:
                 if not isinstance(e, self.on):
                     _charge_earlier_links(e, billed)
                     raise
-                self.failures.append((provider, f"{type(e).__name__}: {e}"))
+                self.failures.append((provider, describe_error(e)))
                 if i == last:
                     _charge_earlier_links(e, billed)
                     raise
@@ -406,7 +407,7 @@ class FallbackChain:
                 if not isinstance(e, self.on):
                     _charge_earlier_links(e, billed, partial=shown)
                     raise
-                self.failures.append((provider, f"{type(e).__name__}: {e}"))
+                self.failures.append((provider, describe_error(e)))
                 if shown or i == last:
                     _charge_earlier_links(e, billed, partial=shown)
                     raise

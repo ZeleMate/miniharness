@@ -12,9 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import groupby
 from types import MappingProxyType
-from typing import Protocol
+from typing import Protocol, TypeGuard
 
 from miniharness.events import EventBus, ToolCalled
+from miniharness.text import describe_error
 from miniharness.tools.base import IrreversibleError, Tool, ToolCommand
 from miniharness.tools.policy import Decision, PolicyChain, Verdict, default_policy
 from miniharness.tools.validation import check_arguments
@@ -24,13 +25,20 @@ from miniharness.types import ToolCall, ToolSpec
 class ToolSet(Protocol):
     """What the Agent needs from its tools: advertise them, and run a call.
 
-    A tool set may also have `execute_all(calls) -> list[str]` to run a whole
-    turn at once; `execute_all()` below uses it when it's there.
+    What a tool set may do beyond that has its own protocol: `BatchToolSet` and
+    `RewindableToolSet`. `can_batch()` and `can_rewind()` tell whether it does
+    (DECISIONS.md D253).
     """
 
     def specs(self) -> dict[str, ToolSpec]: ...
 
     def execute(self, call: ToolCall) -> str: ...
+
+
+class BatchToolSet(ToolSet, Protocol):
+    """Optional: runs a whole turn at once, so it can run some calls together."""
+
+    def execute_all(self, calls: list[ToolCall]) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,28 @@ class ToolMark:
 
     toolbox_id: str
     position: int
+
+
+class RewindableToolSet(ToolSet, Protocol):
+    """Optional: can undo what its tools changed since a mark. Checkpoints use it."""
+
+    id: str
+
+    def mark(self) -> ToolMark: ...
+
+    def rewind_to(self, mark: ToolMark) -> list[ToolCommand]: ...
+
+
+# getattr, not isinstance: a runtime-checkable protocol ignores `__getattr__`, so a
+# proxy that delegates that way would silently lose the capability (D253)
+
+
+def can_batch(tools: ToolSet) -> TypeGuard[BatchToolSet]:
+    return callable(getattr(tools, "execute_all", None))
+
+
+def can_rewind(tools: ToolSet) -> TypeGuard[RewindableToolSet]:
+    return all(callable(getattr(tools, name, None)) for name in ("mark", "rewind_to"))
 
 
 class Toolbox:
@@ -145,7 +175,7 @@ class Toolbox:
             elif (e := errors[i]) is not None:  # report failures back to the model
                 outputs.append(
                     self._report(
-                        call, f"Error: {type(e).__name__}: {e}", decision, failed=True
+                        call, f"Error: {describe_error(e)}", decision, failed=True
                     )
                 )
             else:
@@ -260,9 +290,8 @@ def _attempt(command: ToolCommand) -> Exception | None:
 
 def execute_all(tools: ToolSet, calls: list[ToolCall]) -> list[str]:
     """Run a turn's calls through any ToolSet: as one batch if it can, else one by one."""
-    batch = getattr(tools, "execute_all", None)
-    if batch is not None:
-        return batch(calls)
+    if can_batch(tools):
+        return tools.execute_all(calls)
     return [tools.execute(call) for call in calls]
 
 

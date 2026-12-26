@@ -10,11 +10,13 @@ Here nobody owns anybody; the routing lives in one place.
 """
 
 import copy
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from miniharness.events import MessageRouted
-from miniharness.lifecycle import Done, Stopped
+from miniharness.lifecycle import Stopped
+from miniharness.tools.base import Tool
 from miniharness.tools.toolbox import ToolSet, execute_split
 from miniharness.tools.validation import check_arguments
 from miniharness.types import ToolCall, ToolSpec
@@ -51,10 +53,11 @@ class _MemberTools:
         self.member = member
 
     @property
-    def tools(self):
+    def tools(self) -> Mapping[str, Tool] | None:
         # Coordination tools have no side effects, so only the member's own tools count
         # None if they can't be inspected, so AgentTool assumes the worst
-        return getattr(self.inner, "tools", None)
+        tools: Mapping[str, Tool] | None = getattr(self.inner, "tools", None)
+        return tools
 
     def specs(self) -> dict[str, ToolSpec]:
         specs = dict(self.inner.specs())
@@ -159,7 +162,8 @@ class Team:
         """Deliver `task` to `first` and mediate until the team finishes.
 
         A team can run again: members keep their conversations (like `follow_up()`),
-        while the result, the log and the brief start fresh for the new task.
+        while the result, the log and the brief start fresh for the new task. If a
+        member's turn raised, that turn is dropped from its conversation (D250).
         """
         self._task = task
         self.log = []
@@ -177,13 +181,9 @@ class Team:
                 return f"[stopped: max_turns] {self.max_turns} turns without finishing"
             self._deliver(message)
             member = self.members[message.to]
-            while not member.done:
-                member.step()
+            last_answer = member.run_to_end()
             if isinstance(member.state, Stopped):
-                return (
-                    member.state.answer
-                )  # e.g. the shared budget ran out: stop the team
-            last_answer = member.answer
+                return last_answer  # e.g. the shared budget ran out: stop the team
             if self._result is not None:
                 return self._result
             queue.extend(self._outbox)
@@ -201,7 +201,7 @@ class Team:
             # can check the original requirements without the writer relaying them
             text = f"Team task: {self._task}\n\n{text}"
         self._briefed.add(message.to)
-        if isinstance(member.state, Done):
+        if member.can_follow_up:
             member.follow_up(text)
         else:
             member.start(text)

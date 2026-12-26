@@ -24,7 +24,7 @@ round) stream, count toward `max_steps` and emit ModelCalled like the main loop.
 
 import time
 from collections.abc import Generator, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from miniharness.errors import StopRun
 from miniharness.events import ModelCalled, TokenStreamed
@@ -69,20 +69,46 @@ class Idle(AgentState):
 class Thinking(AgentState):
     name = "thinking"
 
-    def step(self, agent):
+    def step(self, agent: "Agent") -> AgentState:
         return drain(self.iter_step(agent))
 
-    def iter_step(self, agent):
+    def iter_step(self, agent: "Agent") -> "StepGenerator":
         try:
             response = yield from model_call(agent, agent.messages)
         except StopRun as e:
             return Stopped(e.reason, str(e))
-        agent.messages.append(response.message)
+        agent.messages.append(_as_kept(response))
         if response.stop_reason == "tool_calls":
             return ActingOnTools(response.message.tool_calls)
         return agent.after_answer(
             response
         )  # Done, unless the agent type wants another round
+
+
+def _as_kept(response: LLMResponse) -> Message:
+    """The reply as the conversation keeps it: one that every provider accepts back.
+
+    A reply cut off mid tool call (`max_tokens`) ends the turn, so its calls don't run,
+    and providers reject a call without a result. They also reject an empty reply. Either
+    would break the next `follow_up()`. The raw payload has the same problem, so it goes
+    as well (D251).
+    """
+    message = response.message
+    if message.tool_calls and response.stop_reason == "tool_calls":
+        return message
+    if message.content.strip() and not message.tool_calls:
+        return message
+    text = message.content.strip() or f"(no text: {response.stop_reason})"
+    return Message(role="assistant", content=text)
+
+
+@runtime_checkable
+class Planner(Protocol):
+    """What Planning needs from its agent, on top of what every Agent has."""
+
+    execute_request: str
+
+    def plan_request(self) -> str: ...
 
 
 class Planning(AgentState):
@@ -95,10 +121,12 @@ class Planning(AgentState):
 
     name = "planning"
 
-    def step(self, agent):
+    def step(self, agent: "Agent") -> AgentState:
         return drain(self.iter_step(agent))
 
-    def iter_step(self, agent):
+    def iter_step(self, agent: "Agent") -> "StepGenerator":
+        if not isinstance(agent, Planner):  # a planner's checkpoint, another agent type
+            raise TypeError(f"{type(agent).__name__} can't continue a planning step")
         ask = Message(role="user", content=agent.plan_request())
         try:
             response = yield from model_call(agent, [*agent.messages, ask], tools={})
@@ -180,7 +208,7 @@ class ActingOnTools(AgentState):
     def __init__(self, calls: list[ToolCall]):
         self.calls = calls
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "calls": [
@@ -189,7 +217,7 @@ class ActingOnTools(AgentState):
             ],
         }
 
-    def step(self, agent):
+    def step(self, agent: "Agent") -> AgentState:
         agent.messages.extend(agent.act(self.calls))
         return Thinking()
 
@@ -201,7 +229,7 @@ class Done(AgentState):
     def __init__(self, answer: str):
         self.answer = answer
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return {"name": self.name, "answer": self.answer}
 
 
@@ -213,7 +241,7 @@ class Stopped(AgentState):
         self.reason = reason
         self.detail = detail
 
-    def snapshot(self):
+    def snapshot(self) -> dict[str, Any]:
         return {"name": self.name, "reason": self.reason, "detail": self.detail}
 
     @property
@@ -230,7 +258,8 @@ def drain(steps: StepGenerator) -> AgentState:
         try:
             next(steps)
         except StopIteration as stop:
-            return stop.value
+            state: AgentState = stop.value
+            return state
 
 
 def from_snapshot(data: dict[str, Any]) -> AgentState:

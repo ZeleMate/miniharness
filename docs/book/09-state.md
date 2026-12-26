@@ -85,7 +85,8 @@ Method decides *how*. Subclasses that override `finish()` keep working, and the 
 unchanged, which is the best evidence a refactor preserved behavior.
 
 Two things are deliberately left alone. Going over `max_steps` still raises an exception instead of ending
-in a `stopped` state (D90), because changing what callers see is a behavior change, not a refactor. And
+in a `stopped` state (D90), because changing what callers see is a behavior change, not a refactor. (Any
+exception leaves the state as it was, so the failed step can be retried, or abandoned with `start()`: D250.) And
 there's no `AwaitingHuman` state (D91): real asynchronous approval means pausing a run, returning control
 and resuming hours later, possibly in another process, which needs chapter 11's checkpoints first.
 

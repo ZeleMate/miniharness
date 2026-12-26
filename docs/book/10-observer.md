@@ -34,7 +34,7 @@ adding a new event type never changes an interface, so existing observers keep w
 discoverability. With hook methods, your editor lists them; with events, you read `events.py`.
 
 The events are `RunStarted`, `StateChanged`, `ModelCalled` (with usage, cost and duration), `ToolCalled`
-(with the policy decision) and `RunFinished`. Chapter 9's lifecycle pays off here: every transition already
+(with the policy decision), `RunFinished`, and `RunFailed` when a step raises (D250). Chapter 9's lifecycle pays off here: every transition already
 goes through one method, so state-change events come from a single place.
 
 ## Who emits what
@@ -64,7 +64,8 @@ must stop a call *before* it happens. Observer is for reacting; controlling is a
   slow observer slows the agent.
 - Events carry the agent's own objects, and a frozen dataclass only freezes one level deep (D100). An
   observer *could* mutate a tool call's arguments.
-- There's no event when a run crashes on an unexpected error (D101), so observers never see an ending.
+- `RunFailed` says that a step raised, not that the run is over (D250): the caller may still retry it. If the
+  process is killed, observers see no ending at all.
 - The Agent creates its own bus by default but, at this stage, doesn't share it with a Toolbox it builds
   (D98). Forget to wire it yourself, and tool events silently never arrive. Chapter 18 fixes this.
 
@@ -93,4 +94,4 @@ something, you need a proxy. If you need to react to it, you need an observer.
 
 - Write a `Stats` observer that counts tool calls per tool and prints a summary on `RunFinished`. Did you
   touch the Agent?
-- Which of D99–D101 would bite first in a production harness, and why?
+- Which of D99, D100 and D250 would bite first in a production harness, and why?

@@ -1,5 +1,5 @@
 from miniharness.providers.anthropic import AnthropicProvider
-from miniharness.providers.base import Provider
+from miniharness.providers.base import Provider, StreamingProvider
 from miniharness.providers.breaker import CircuitBreaker
 from miniharness.providers.mock import MockProvider
 from miniharness.providers.openrouter import OpenRouterProvider
@@ -35,6 +35,7 @@ __all__ = [
     "ProviderRegistry",
     "Retry",
     "Stack",
+    "StreamingProvider",
     "UsageTracker",
     "as_stream",
     "available_providers",

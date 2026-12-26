@@ -14,7 +14,7 @@ Stage 9 (State): the loop is a state machine (see lifecycle.py). `step()`
 advances one transition; `run()` is `start()` plus stepping until done.
 
 Stage 10 (Observer): every transition goes through `start()`/`step()`, so
-that's where RunStarted, StateChanged and RunFinished are emitted.
+that's where RunStarted, StateChanged, RunFinished and RunFailed are emitted.
 
 Stage 11 (Memento + Prototype): `checkpoint()` / `restore()` snapshot and
 rewind the agent (and its file changes); `fork()` copies it to try a variant.
@@ -38,13 +38,15 @@ so it can run the read-only ones together (`Toolbox(max_workers=...)`).
 
 import copy
 import warnings
-from collections.abc import Callable, Iterator
-from typing import Any
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
+from typing import Any, NamedTuple
 
 from miniharness.checkpoint import Checkpoint
 from miniharness.events import (
     Event,
     EventBus,
+    RunFailed,
     RunFinished,
     RunStarted,
     StateChanged,
@@ -54,14 +56,31 @@ from miniharness.lifecycle import (
     AgentState,
     Done,
     Idle,
+    StepGenerator,
     Stopped,
     Thinking,
     from_snapshot,
 )
 from miniharness.prompts import default_prompt
 from miniharness.providers import Provider, stream_from
-from miniharness.tools import Toolbox, ToolSet, default_tools, execute_all
+from miniharness.text import describe_error
+from miniharness.tools import (
+    Toolbox,
+    ToolSet,
+    can_rewind,
+    default_tools,
+    execute_all,
+)
 from miniharness.types import LLMResponse, Message, StreamChunk, ToolCall
+
+
+class _Position(NamedTuple):
+    """Where an agent was before something that may fail."""
+
+    state: AgentState
+    messages: list[Message]
+    model_calls: int
+    before_turn: "_Position | None"
 
 
 class Agent:
@@ -93,31 +112,61 @@ class Agent:
         self.messages: list[Message] = []
         self.state: AgentState = Idle()
         self.model_calls = 0
+        self.failure: BaseException | None = (
+            None  # what cut the last step short, if anything did
+        )
+        self._before_turn: _Position | None = None  # set by follow_up()
+        self._latest: object = None  # identifies the last thing that moved the agent
 
     # --- lifecycle -----------------------------------------------------------
 
     def start(self, task: str) -> AgentState:
-        if not isinstance(self.state, Idle) and not self.state.terminal:
+        # A failed run may be abandoned; a healthy one must not be by accident (D250)
+        if self.running and self.failure is None:
             raise RuntimeError(f"Agent is already running ({self.state.name})")
+        before = self._position()
         with agent_scope(self.name):
-            self.messages = self.initial_messages(task)
-            self.model_calls = 0
-            self.events.emit(RunStarted(task))
-            self._transition(self.first_state())
+            try:
+                self.messages = self.initial_messages(task)
+                self.model_calls = 0
+                first = self.first_state()
+            except BaseException:  # not announced yet, so it's no RunFailed either
+                self._go_back(before)
+                raise
+            with self._or_undo(before):
+                self.failure = None
+                self._before_turn = None
+                self.events.emit(RunStarted(task))
+                self._transition(first)
         return self.state
 
     def follow_up(self, text: str) -> AgentState:
-        """Continue a finished run with a new user message (keeps the conversation)."""
-        if not isinstance(self.state, Done):  # a state check, not a type check
-            raise RuntimeError(  # noqa: TRY004
+        """Continue a finished run with a new user message (keeps the conversation).
+
+        If the last follow-up failed, that turn is dropped from the conversation
+        first. Files its tools changed stay changed (D250).
+        """
+        if not self.can_follow_up:
+            raise RuntimeError(
                 f"Can only follow up on a finished run, not one that is {self.state.name}"
             )
-        with agent_scope(self.name):
+        if self.failure is not None and self._before_turn is not None:
+            self._go_back(self._before_turn)
+            self.failure = None
+        self._before_turn = None  # or each turn would keep all earlier ones alive
+        self._before_turn = before = self._position()
+        with agent_scope(self.name), self._or_undo(before):
             self.messages.append(Message(role="user", content=text))
             self.model_calls = 0  # max_steps applies per turn
             self.events.emit(RunStarted(text))
             self._transition(Thinking())
         return self.state
+
+    @property
+    def can_follow_up(self) -> bool:
+        """The last run finished, or the last follow-up failed and can be dropped."""
+        failed_turn = self.failure is not None and self._before_turn is not None
+        return isinstance(self.state, Done) or failed_turn
 
     def step(self) -> AgentState:
         for _ in self._iter_step():
@@ -130,21 +179,65 @@ class Agent:
         The agent scope is entered around each resume, never held across a `yield`:
         a ContextVar set in a generator stays set in the *caller* while it's paused,
         so the caller's own code would be tagged as this agent (DECISIONS.md D164).
+
+        If the step raises, the agent is left as it was before the step, so calling
+        `step()` again retries it (DECISIONS.md D250).
         """
+        self.failure = None
+        before = self._position()
+        self._latest = this_step = object()
         work = self.state.iter_step(self)
         try:
             while True:
-                with agent_scope(self.name):
-                    try:
-                        next(work)
-                    except StopIteration as stop:
-                        self._transition(stop.value)
-                        if self.state.terminal:
-                            self.events.emit(RunFinished(self.state.name, self.answer))
+                with agent_scope(self.name), self._or_undo(before):
+                    if self._advance(work):
                         return
-                yield
+                try:
+                    yield
+                except GeneratorExit as e:  # abandoned mid-step, maybe long ago
+                    if self._latest is this_step:
+                        self._go_back(before)
+                        self.failure = e  # nobody is running it: start() may replace it
+                    raise
         finally:
-            work.close()  # abandoned mid-step: closes the provider's stream right away
+            work.close()  # closes an abandoned provider stream right away
+
+    def _advance(self, work: StepGenerator) -> bool:
+        """Run the step up to its next pause. True once it's over and the state changed."""
+        try:
+            next(work)
+        except StopIteration as stop:
+            try:
+                self._transition(stop.value)
+            finally:  # even if Ctrl-C hits an observer: the run did finish
+                if self.state.terminal:
+                    self.events.emit(RunFinished(self.state.name, self.answer))
+            return True
+        return False
+
+    def _position(self) -> _Position:
+        return _Position(
+            self.state, list(self.messages), self.model_calls, self._before_turn
+        )
+
+    def _go_back(self, to: _Position) -> None:
+        self.state = to.state
+        self.messages = list(to.messages)
+        self.model_calls = to.model_calls
+        self._before_turn = to.before_turn
+
+    @contextmanager
+    def _or_undo(self, before: _Position) -> Generator[None]:
+        """If the body raises before it changed the state, undo it. Announce a failed run."""
+        try:
+            yield
+        except BaseException as e:  # Ctrl-C too: it also ends the step
+            if self.state is before.state:
+                self._go_back(before)
+            if self.running:  # not when an idle or finished agent is stepped
+                self.failure = e
+                self.events.emit(RunFailed(describe_error(e)))
+            raise
 
     # --- iterator --------------------------------------------------------------
 
@@ -153,7 +246,9 @@ class Agent:
 
         Yields every event the bus delivers during the run (including sub-agents'),
         in order, as soon as the agent pauses. Stopping early (`break`) leaves the
-        agent at the start of the step it was in, so `step()` can carry on later.
+        agent at the start of the step it was in, so `step()` can carry on later, or
+        `start()` can begin another run. That happens when the iterator is closed: if
+        you keep it in a variable, use `contextlib.closing()`.
         """
         return self._iter_events(lambda: self.start(task))
 
@@ -166,21 +261,34 @@ class Agent:
         # emptied every time the agent pauses. Same events, same order as observers see.
         buffer: list[Event] = []
         unsubscribe = self.events.subscribe(buffer.append)
+        latest = self._latest
         try:
             if begin is not None:
                 begin()
+                latest = self._latest
                 yield from _flush(buffer)
             while not self.done:
                 for _ in self._iter_step():
                     yield from _flush(buffer)
+                latest = self._latest
                 yield from _flush(buffer)
+        except GeneratorExit as e:
+            # Left between two steps (_iter_step handles the middle of one), and nobody
+            # moved the agent since: nobody is running it, so start() may replace it
+            if self.running and self._latest is latest:
+                self.failure = e
+            raise
+        except BaseException:
+            yield from _flush(buffer)  # RunFailed, before the error itself
+            raise
         finally:
             unsubscribe()
 
     # --- memento -------------------------------------------------------------
 
     def checkpoint(self) -> Checkpoint:
-        mark = self.tools.mark() if hasattr(self.tools, "mark") else None
+        tools = self.tools
+        mark = tools.mark() if can_rewind(tools) else None
         return Checkpoint.capture(
             self.messages, self.state.snapshot(), self.model_calls, mark
         )
@@ -191,19 +299,22 @@ class Agent:
         With `files=True`, file changes made since then are undone first. If
         they can't be (an irreversible action), nothing is restored at all.
         """
+        state = from_snapshot(checkpoint.state)  # may raise: before anything changes
         if files:
             self._rewind_files(checkpoint)
-        self.messages = list(copy.deepcopy(checkpoint.messages))
-        self.model_calls = checkpoint.model_calls
-        with agent_scope(self.name):
-            self._transition(from_snapshot(checkpoint.state))
+        with agent_scope(self.name), self._or_undo(self._position()):
+            self.messages = list(copy.deepcopy(checkpoint.messages))
+            self.model_calls = checkpoint.model_calls
+            self.failure = None
+            self._before_turn = None
+            self._transition(state)
 
     def _rewind_files(self, checkpoint: Checkpoint) -> None:
         mark = checkpoint.tool_mark
         if mark is None:
             return
         if (
-            not hasattr(self.tools, "rewind_to")
+            not can_rewind(self.tools)
             or getattr(self.tools, "id", None) != mark.toolbox_id
         ):
             warnings.warn(
@@ -237,7 +348,7 @@ class Agent:
         clone = copy.copy(self)  # same class: a fork of a subclass is that subclass
         for name, value in overrides.items():
             setattr(clone, name, value)
-        if clone.tools is self.tools and hasattr(self.tools, "history"):
+        if clone.tools is self.tools and can_rewind(self.tools):
             warnings.warn(
                 "Fork shares the original's Toolbox: same workspace and undo history",
                 stacklevel=2,
@@ -246,12 +357,18 @@ class Agent:
         return clone
 
     def _transition(self, new: AgentState) -> None:
+        self._latest = object()
         old, self.state = self.state, new
         self.events.emit(StateChanged(old.name, new.name))
 
     @property
     def done(self) -> bool:
         return self.state.terminal
+
+    @property
+    def running(self) -> bool:
+        """Started and not finished, whether or not anyone is stepping it right now."""
+        return not isinstance(self.state, Idle) and not self.state.terminal
 
     @property
     def answer(self) -> str:
@@ -266,6 +383,10 @@ class Agent:
 
     def run(self, task: str) -> str:
         self.start(task)
+        return self.run_to_end()
+
+    def run_to_end(self) -> str:
+        """Step until done, from the current state (after `follow_up()` or `restore()`)."""
         while not self.done:
             self.step()
         return self.answer
