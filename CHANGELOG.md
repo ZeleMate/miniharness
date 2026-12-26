@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.4](https://github.com/ZeleMate/miniharness/compare/v0.1.3...v0.1.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* harden file tools, approvals, budgets and output handling ([#50](https://github.com/ZeleMate/miniharness/issues/50)) ([a4f4efc](https://github.com/ZeleMate/miniharness/commit/a4f4efce7d8cfb3eb1cdf8cc0a13fbe8197e40f7))
+* let agents, conversations and traces survive a failed run ([#52](https://github.com/ZeleMate/miniharness/issues/52)) ([5e4b0ff](https://github.com/ZeleMate/miniharness/commit/5e4b0ff857f27519752cf309b6d0b0579115a8b4))
+
+
+### Dependencies
+
+* Bump openai from 3.74.0 to 3.74.1 in the python-minor-patch group ([#54](https://github.com/ZeleMate/miniharness/issues/54)) ([7547010](https://github.com/ZeleMate/miniharness/commit/7547010fc408c9bc4d36167a4d393d601d8ad343))
+* bump the python-minor-patch group with 2 updates ([#49](https://github.com/ZeleMate/miniharness/issues/49)) ([fe317bf](https://github.com/ZeleMate/miniharness/commit/fe317bf59231e4c3ec16e2db4cb37290321f4739))
+
 ## [0.1.3](https://github.com/ZeleMate/miniharness/compare/v0.1.2...v0.1.3) (2026-12-25)
 
 
