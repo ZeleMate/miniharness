@@ -174,14 +174,16 @@ jobs:
           # steps around this one fetch the PR and post the summary. `--tools` is the full list of
           # built-in tools, and `dontAsk` replaces the action's default `auto` mode, in which a classifier
           # can approve calls that are not on the allowlist.
-          # .git is denied because of that token, /proc and /sys because the job's own environment (and
-          # so the token) shows there. `Read` rules also cover Grep and Glob; `Grep(path)` and
-          # `Glob(path)` rules match nothing.
+          # Reading is allowed in the workspace only: a PR's text could ask for a file elsewhere on the
+          # runner and have it posted in a comment. A bare `Read`, `Glob` or `Grep` would allow the whole
+          # disk. .git is denied because of that token. The paths outside the workspace are denied too, so
+          # a wider allow rule can't open them: /proc and /sys show the job's environment, tokens
+          # included. `Read` rules also cover Grep and Glob; `Grep(path)` and `Glob(path)` match nothing.
           claude_args: |
             --max-turns 80
             --permission-mode dontAsk
             --tools "Read,Glob,Grep,Edit,Write"
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Read,Glob,Grep,Edit(./.review/comment.md)"
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Read(./**),Edit(./.review/comment.md)"
             --disallowedTools "Bash,Read(//proc/**),Read(//sys/**),Read(~/.claude/**),Read(~/.config/**),Read(./.git/**),Edit(./.git/**)"
 
       # A missing summary is reported by the last step.
