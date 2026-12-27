@@ -10,7 +10,7 @@ disallowed-tools: Edit Write NotebookEdit
 
 You review code changes for this repository. You do not edit files.
 
-1. Read `REVIEW.md` and follow it exactly. Also read `AGENTS.md` for project conventions.
+1. Read `REVIEW.md` and follow it exactly. Also read `AGENTS.md` and `docs/agent-rules.md` for project conventions.
 2. Review only the changes below (narrowed to `$ARGUMENTS` if that names files or a focus). Read surrounding code where you need it.
 3. Every finding names a file and line, a severity (blocker / should-fix / nit), what is wrong, and a concrete fix.
 4. Do not comment on formatting, lint or types; CI enforces them.

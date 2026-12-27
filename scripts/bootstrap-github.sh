@@ -69,7 +69,13 @@ gh_read() {
   if [ "$MODE" != dry-run ]; then
     err="$c.err"
     if GH_BODY=$(gh api -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$1" 2>"$err"); then
-      GH_STATUS=ok; [ -n "$GH_BODY" ] || GH_BODY=null
+      if [ -z "$GH_BODY" ]; then
+        GH_STATUS=ok; GH_BODY=null # e.g. Dependabot alerts answers with HTTP 204
+      elif jq -es 'length == 1' <<<"$GH_BODY" >/dev/null 2>&1; then
+        GH_STATUS=ok
+      else
+        GH_BODY=null
+      fi
     else
       GH_BODY=null
       if grep -q '(HTTP 404)' "$err"; then GH_STATUS=missing; fi
@@ -89,11 +95,10 @@ gh_write() {
   if out=$(gh api "${args[@]}" 2>&1 <<<"${3:-}"); then ok "$1 $2"; else warn "failed: $1 $2"; printf '    %s\n' "$out" | head -5; fi
 }
 
-# ------------------------------------------------------------------ reading the requirements
-# covers($w): GitHub's answer has everything in $w. Objects: every key in $w, recursively. Arrays:
-# every element of $w is covered by some element. Anything else: equal. misses lists what isn't.
-# shellcheck disable=SC2016 # the $names are jq's
-JQ_LIB='
+# ------------------------------------------------------------------ requirements
+# Keep the jq definitions separately testable in the template. The generated script is standalone.
+JQ_LIB=$(cat <<'JQ'
+# Embedded in bootstrap-github.sh. Compare only the fields in each requirement.
 def path_join($p; $k): if $p == "" then $k else "\($p).\($k)" end;
 def show: if type == "string" then . else tojson end;
 def covers($w):
@@ -104,106 +109,161 @@ def covers($w):
   else . == $w end;
 def misses($w; $p):
   if ($w | type) == "object" then
-    if type != "object" then "unknown\t\($p): not in GitHub\u0027s answer"
+    if type != "object" then "unknown\t\($p): not in GitHub's answer"
     else . as $g | $w | to_entries[] | . as $e
       | if ($g | has($e.key)) then ($g[$e.key] | misses($e.value; path_join($p; $e.key)))
-        else "unknown\t\(path_join($p; $e.key)): not in GitHub\u0027s answer" end
+        else "unknown\t\(path_join($p; $e.key)): not in GitHub's answer" end
     end
   elif ($w | type) == "array" then
     if type != "array" then "drift\t\($p) = \(show) (want \($w | show))"
     else . as $g | $w[] | . as $x | select(any($g[]; covers($x)) | not) | "drift\t\($p) lacks \($x | show)" end
   elif . == $w then empty
   else "drift\t\($p) = \(show) (want \($w | show))" end;
-'
-covers() { jq -e --argjson w "$2" "$JQ_LIB covers(\$w)" <<<"$1" >/dev/null 2>&1; }
-# field <entry> <name>: the field as text (strings bare, anything else as JSON), empty when absent.
+
+# One verdict for a matching field, or a verdict per difference below it.
+def verdicts($w):
+  if ($w | length) == 0 then "ok\t"
+  elif type != "object" then "unknown\tGitHub's answer has no fields"
+  else . as $g | $w | to_entries[] | . as $e | [$g | misses({($e.key): $e.value}; "")]
+    | if length > 0 then .[]
+      else "ok\t\($e.key)" + ($g[$e.key] | if type == "object" or type == "array" then "" else " = \(tostring)" end) end
+  end;
+
+# GitHub returns either an array or a named array with a count. Only a readable
+# collection can establish that an item is absent. Never guess which id to update.
+def contains_keys($key): . as $item | all($key | keys[]; . as $k | $item | has($k));
+def item_id($key):
+  (if type == "array" then .
+   elif type == "object" then [.[] | arrays]
+     | if length == 1 then .[0] else error("expected one collection") end
+   else error("not a collection") end)
+  | if any(.[]; type != "object" or (.id | type) != "number" or (contains_keys($key) | not))
+    then error("missing id or key") else . end
+  | map(select(covers($key)))
+  | if length > 1 then error("ambiguous key") else .[0].id // "" end;
+
+def nonempty_string: type == "string" and length > 0;
+def optional($key; valid): if has($key) then .[$key] | valid else true end;
+def valid_setting:
+  (.name | nonempty_string) and
+  optional("unavailable"; nonempty_string) and
+  (if has("endpoint") then
+     (.endpoint | nonempty_string) and
+     optional("method"; . == "POST" or . == "PUT" or . == "PATCH") and
+     optional("body"; type == "object") and optional("body_file"; nonempty_string) and
+     (has("body") and has("body_file") | not) and
+     optional("expect"; type == "object") and
+     optional("when"; type == "object" and length > 0 and all(.[]; type == "object")) and
+     optional("key"; type == "object" and length > 0) and
+     ((has("key") | not) or has("body") or has("body_file"))
+   else (keys - ["name", "unavailable"] | length == 0) end);
+
+# Slurp so an empty file or two concatenated JSON documents cannot pass.
+def settings($repo):
+  if length != 1 or (.[0].settings | type != "array" or length == 0)
+  then error("expected a non-empty settings array") else .[0].settings[] end
+  | if valid_setting then . else error("invalid setting: \(.name)") end
+  | if .endpoint then .endpoint |= sub("[{]repo[}]"; $repo) else . end;
+JQ
+)
+covers() { jq -e --argjson w "$2" "$JQ_LIB covers(\$w)" <<<"$1" >/dev/null; }
 field() { jq -r --arg f "$2" '.[$f] // empty | if type == "string" then . else tojson end' <<<"$1"; }
-body_of() { # what bootstrap sends, compact JSON, or empty
-  local f
-  f=$(field "$1" body_file)
-  if [ -n "$f" ]; then jq -c . "$f"; else field "$1" body; fi
+
+# Resolve all inputs before any git or GitHub writes. Redirecting a loop from <(jq ...)
+# would hide a parse error and let --check report NO DRIFT after reading no settings.
+prepare_settings() {
+  local entry file
+  jq -ecs --arg repo "$FULL" "$JQ_LIB settings(\$repo)" "$SETTINGS" >"$CACHE/entries" || return 1
+  while IFS= read -r entry; do
+    file=$(field "$entry" body_file) || return 1
+    if [ -n "$file" ]; then
+      jq -ec --slurpfile body "$file" '
+        if ($body | length) == 1 and ($body[0] | type == "object" and length > 0)
+        then .body = $body[0] else error("invalid body file: \(.body_file)") end' <<<"$entry" || return 1
+    else
+      printf '%s\n' "$entry"
+    fi
+  done <"$CACHE/entries"
 }
-expect_of() { # what the check compares: expect, else the body, else nothing ({})
-  local x
-  x=$(field "$1" expect)
-  [ -n "$x" ] || x=$(body_of "$1")
-  [ -n "$x" ] || x='{}'
-  printf '%s' "$x"
-}
-# item_id <collection endpoint> <key>: the id of the collection item matching key, or empty.
-# It runs in $(...), so callers gh_read the collection first to see GH_STATUS (the read is cached).
-item_id() {
+
+# A keyed setting (ruleset or branch policy) has the same lookup in apply and check.
+# A missing collection can be created. An unreadable collection must never trigger a POST.
+lookup_item() {
+  ITEM_ID=""
   gh_read "$1"
-  [ "$GH_STATUS" = ok ] || return 0
-  jq -r --argjson k "$2" "$JQ_LIB"'(if type == "array" then . else [.[] | arrays] | add // [] end)
-    | map(select(covers($k))) | .[0].id // empty' <<<"$GH_BODY" 2>/dev/null || true
+  if [ "$GH_STATUS" = ok ]; then
+    if ! ITEM_ID=$(jq -er --argjson key "$2" "$JQ_LIB item_id(\$key)" <<<"$GH_BODY" 2>/dev/null); then
+      GH_STATUS=unreadable
+    fi
+  fi
 }
 
 apply_entry() {
-  local e=$1 name ep method reason body key id
+  local e=$1 name ep method reason body key file
   name=$(field "$e" name); ep=$(field "$e" endpoint); method=$(field "$e" method); reason=$(field "$e" unavailable)
   if [ -n "$reason" ]; then say "$name"; warn "Skipped: $reason"; return 0; fi
   if [ -z "$ep" ] || [ -z "$method" ]; then return 0; fi # manual steps and check-only entries
-  ep=${ep//\{repo\}/$FULL}
   say "$name"
-  body=$(body_of "$e"); key=$(field "$e" key)
-  if [ -n "$key" ]; then
-    id=$(item_id "$ep" "$key")
-    if [ -n "$id" ]; then
-      gh_read "$ep/$id"
-      if [ "$GH_STATUS" = ok ] && covers "$GH_BODY" "$body"; then ok "already set"; else gh_write PUT "$ep/$id" "$body" "$(field "$e" body_file)"; fi
-      return 0
+  body=$(field "$e" body); key=$(field "$e" key); file=$(field "$e" body_file)
+  if [ -n "$key" ] && [ "$MODE" != dry-run ]; then
+    lookup_item "$ep" "$key"
+    if [ "$GH_STATUS" = unreadable ]; then warn "Skipped: could not read $ep"; return 0; fi
+    if [ -n "$ITEM_ID" ]; then
+      ep="$ep/$ITEM_ID"
+      gh_read "$ep"
+      # The item may have changed since we read the collection. Confirm its identity before PUT.
+      if [ "$GH_STATUS" != ok ] || ! covers "$GH_BODY" "$key"; then
+        warn "Skipped: could not confirm $key at $ep"; return 0
+      fi
+      if covers "$GH_BODY" "$body"; then ok "already set"; return 0; fi
+      method=PUT
     fi
   fi
-  gh_write "$method" "$ep" "$body" "$(field "$e" body_file)"
+  gh_write "$method" "$ep" "$body" "$file"
 }
 
 check_entry() {
-  local e=$1 name ep reason when wep wexp key id kind text
+  local e=$1 name ep reason when wep wexp key kind text expect
   name=$(field "$e" name); ep=$(field "$e" endpoint); reason=$(field "$e" unavailable)
   if [ -n "$reason" ]; then say "$name"; unknown "unavailable: $reason"; return 0; fi
   if [ -z "$ep" ]; then say "$name"; unknown "the API can't show this: confirm by hand"; return 0; fi
-  ep=${ep//\{repo\}/$FULL}
   when=$(field "$e" when)
   if [ -n "$when" ]; then
+    jq -r 'to_entries[] | [.key, (.value | tojson)] | @tsv' <<<"$when" >"$CACHE/when"
     while IFS=$'\t' read -r -u 4 wep wexp; do
       wep=${wep//\{repo\}/$FULL}
       gh_read "$wep"
       if [ "$GH_STATUS" != ok ]; then say "$name"; unknown "could not read $wep"; return 0; fi
       covers "$GH_BODY" "$wexp" || return 0
-    done 4< <(jq -r 'to_entries[] | [.key, (.value | tojson)] | @tsv' <<<"$when")
+    done 4<"$CACHE/when"
   fi
   say "$name"
   key=$(field "$e" key)
   if [ -n "$key" ]; then
-    gh_read "$ep"
-    id=$(item_id "$ep" "$key")
+    lookup_item "$ep" "$key"
     case "$GH_STATUS" in
-      ok) if [ -z "$id" ]; then unmet "missing: no item matching $key in $ep"; return 0; fi ;;
+      ok) if [ -z "$ITEM_ID" ]; then unmet "missing: no item matching $key in $ep"; return 0; fi ;;
       missing) unmet "missing: $ep (HTTP 404)"; return 0 ;;
       *) unknown "could not read $ep (permissions or plan)"; return 0 ;;
     esac
-    ep="$ep/$id"
+    ep="$ep/$ITEM_ID"
   fi
   gh_read "$ep"
   case "$GH_STATUS" in
     missing) unmet "missing: $ep (HTTP 404)"; return 0 ;;
     unreadable) unknown "could not read $ep (permissions or plan)"; return 0 ;;
   esac
+  expect=$(jq -c '.expect // .body // {}' <<<"$e")
+  jq -r --argjson w "$expect" "$JQ_LIB verdicts(\$w)" <<<"$GH_BODY" >"$CACHE/verdicts"
   while IFS=$'\t' read -r -u 4 kind text; do
     case "$kind" in
       ok) ok "${text:-enabled}" ;;
       drift) unmet "$text" ;;
       *) unknown "$text" ;;
     esac
-  done 4< <(jq -r --argjson w "$(expect_of "$e")" "$JQ_LIB"'
-    if ($w | length) == 0 then "ok\t"
-    elif type != "object" then "unknown\tGitHub'"'"'s answer has no fields"
-    else . as $g | $w | to_entries[] | . as $e | [$g | misses({($e.key): $e.value}; "")]
-      | if length > 0 then .[]
-        else "ok\t\($e.key)" + ($g[$e.key] | if type == "object" or type == "array" then "" else " = \(tostring)" end) end
-    end' <<<"$GH_BODY")
+  done 4<"$CACHE/verdicts"
 }
+
 
 # ------------------------------------------------------------------ secrets
 # TPL_PRIVATE: true, false or unknown: is the template repo (_src_path in the answers file) private?
@@ -213,7 +273,7 @@ template_private() {
   TPL=$(sed -n 's/^_src_path: *//p' "$ANSWERS" 2>/dev/null | head -n 1 \
     | sed -E -e "s/^['\"]//" -e "s/['\"]\$//" -e 's#^gh:##' -e 's#^(https://|git@)github\.com[:/]##' -e 's#\.git$##')
   TPL_PRIVATE=unknown
-  if printf '%s' "$TPL" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
+  if grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' <<<"$TPL"; then
     gh_read "repos/$TPL"
     # Not `.private // empty`: jq's // treats false as missing.
     case "$(jq -r '.private | tostring' <<<"$GH_BODY" 2>/dev/null)" in true) TPL_PRIVATE=true ;; false) TPL_PRIVATE=false ;; esac
@@ -224,13 +284,16 @@ template_private() {
 secrets_step() {
   local names name used_by waiver cond if_missing wf note or_disable
   say "Secrets the workflows need"
-  if [ ! -f "$SECRETS" ]; then unknown "no $SECRETS: run copier update to get it"; return 0; fi
+  if [ ! -f "$CACHE/actions" ]; then unknown "no $SECRETS: run copier update to get it"; return 0; fi
   if [ "$MODE" = dry-run ]; then
-    jq -r '.secrets[] | select(.store == "actions") | "  [dry-run] check that \(.name) is set\(if .only_if == "template_private" then " (only if the template repo is private)" else "" end)"' "$SECRETS"; return 0
+    jq -r '.secrets[] | select(.store == "actions") | "  [dry-run] check that \(.name) is set\(if .only_if == "template_private" then " (only if the template repo is private)" else "" end)"' "$CACHE/secrets"; return 0
   fi
   gh_read "repos/$FULL/actions/secrets?per_page=100"
   if [ "$GH_STATUS" != ok ]; then unknown "cannot list secrets (needs admin)"; return 0; fi
-  names=$(jq -r '.secrets[].name' <<<"$GH_BODY")
+  if ! names=$(jq -r 'if (.secrets | type) == "array" and all(.secrets[]; (.name | type) == "string")
+      then .secrets[].name else error("invalid secrets response") end' <<<"$GH_BODY" 2>/dev/null); then
+    unknown "cannot list secrets (invalid response)"; return 0
+  fi
   # One line per secret; "-" for an absent field, because read collapses empty tab-separated fields.
   # fd 3, so nothing in the loop can read the list.
   while IFS=$'\t' read -r -u 3 name used_by waiver cond if_missing; do
@@ -259,18 +322,31 @@ secrets_step() {
         esac ;;
       *) unknown "$name: unknown condition '$cond'"; continue ;;
     esac
-    if grep -qx "$name" <<<"$names"; then ok "$name is set"; else unmet "$name is not set$note: $if_missing until it is set (see docs/SETUP.md)$or_disable"; fi
-  done 3< <(jq -r '.secrets[] | select(.store == "actions")
-    | [.name, (.used_by // "-"), ((.waived_if // {}) | to_entries | map("\(.key)=\(.value)") | join(",") | if . == "" then "-" else . end),
-       (.only_if // "-"), (.if_missing // "-")] | @tsv' "$SECRETS")
+    if grep -Fqx -- "$name" <<<"$names"; then ok "$name is set"; else unmet "$name is not set$note: $if_missing until it is set (see docs/SETUP.md)$or_disable"; fi
+  done 3<"$CACHE/actions"
 }
+
+# ------------------------------------------------------------------ preflight
+if ! prepare_settings >"$CACHE/settings"; then
+  echo "Invalid $SETTINGS or body file. Check the requirements before retrying." >&2; exit 2
+fi
+if [ -f "$SECRETS" ]; then
+  if ! jq -es 'if length == 1 and (.[0].secrets | type == "array" and
+      all(.[]; (.name | type == "string" and length > 0) and (.store | type == "string")))
+      then .[0] else error("invalid secret requirements") end' "$SECRETS" >"$CACHE/secrets"; then
+    echo "Invalid $SECRETS." >&2; exit 2
+  fi
+  jq -r '.secrets[] | select(.store == "actions")
+    | [.name, (.used_by // "-"), ((.waived_if // {}) | to_entries | map("\(.key)=\(.value)") | join(",") | if . == "" then "-" else . end),
+       (.only_if // "-"), (.if_missing // "-")] | @tsv' "$CACHE/secrets" >"$CACHE/actions" || exit 2
+fi
 
 # ------------------------------------------------------------------ check
 if [ "$MODE" = check ]; then
   echo "Checking $FULL against $SETTINGS and $SECRETS"
   gh_read "repos/$FULL"
   if [ "$GH_STATUS" != ok ]; then unmet "repository $FULL does not exist or is not visible to you"; exit 1; fi
-  while IFS= read -r -u 3 entry; do check_entry "$entry"; done 3< <(jq -c '.settings[]' "$SETTINGS")
+  while IFS= read -r -u 3 entry; do check_entry "$entry"; done 3<"$CACHE/settings"
   secrets_step
   echo
   if [ "$drift" = 0 ]; then echo "NO DRIFT"; exit 0; fi
@@ -298,7 +374,7 @@ else
 fi
 
 # ------------------------------------------------------------------ settings and secrets
-while IFS= read -r -u 3 entry; do apply_entry "$entry"; done 3< <(jq -c '.settings[]' "$SETTINGS")
+while IFS= read -r -u 3 entry; do apply_entry "$entry"; done 3<"$CACHE/settings"
 secrets_step
 
 # ------------------------------------------------------------------ manual steps
