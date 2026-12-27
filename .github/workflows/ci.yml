@@ -4,10 +4,17 @@ name: CI
 # to the same release SHA. Dependabot moves the pin through minor and patch releases; a major
 # arrives with a template update. This file is the template's: put jobs of your own in
 # ci-local.yml, which the `local` job below calls and the merge gate waits on.
+#
+# Monthly on main as well, for two things no push shows: a new advisory against unchanged code, and
+# Dependabot updates that merged on their own. GitHub starts no push workflow for a merge made with
+# GITHUB_TOKEN, so nothing else tests those together. On the 3rd, after Dependabot's updates on the 1st.
 on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 5 3 * *"
+  workflow_dispatch:
 
 permissions: {}
 
@@ -17,12 +24,12 @@ concurrency:
 
 jobs:
   repo-lint:
-    uses: ZeleMate/workflows/.github/workflows/repo-lint.yml@24d8065b830fa42bbef45b86cde5003abcf64df9  # v2.0.0
+    uses: ZeleMate/workflows/.github/workflows/repo-lint.yml@4fcdcc2c910673de9fc34d5d1b55eaae99ec236d  # v2.1.0
     permissions:
       contents: read
 
   python:
-    uses: ZeleMate/workflows/.github/workflows/python.yml@24d8065b830fa42bbef45b86cde5003abcf64df9  # v2.0.0
+    uses: ZeleMate/workflows/.github/workflows/python.yml@4fcdcc2c910673de9fc34d5d1b55eaae99ec236d  # v2.1.0
     permissions:
       contents: read
     with:
@@ -32,7 +39,7 @@ jobs:
       working-directory: .
 
   security:
-    uses: ZeleMate/workflows/.github/workflows/security.yml@24d8065b830fa42bbef45b86cde5003abcf64df9  # v2.0.0
+    uses: ZeleMate/workflows/.github/workflows/security.yml@4fcdcc2c910673de9fc34d5d1b55eaae99ec236d  # v2.1.0
     permissions:
       contents: read
     with:

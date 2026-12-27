@@ -1,10 +1,12 @@
 name: Dependabot automerge
 
 # Turns on auto-merge for Dependabot PRs that are minor or patch updates. The merge still waits
-# for the merge gate (ci-ok), which the ruleset requires. Anything else stays manual, and so does every
+# for the merge gate (ci-ok), which the ruleset requires. GitHub starts no push workflow for a merge made
+# with GITHUB_TOKEN, so ci.yml's scheduled run is what tests the merged result on main. Anything else stays manual, and so does every
 # third-party action that is handed a credential, because the merge gate never runs it and the Claude
 # review skips Dependabot's PRs: claude-code-action (the Claude token), release-please-action
-# (RELEASE_PLEASE_TOKEN) and the PyPI and crates.io publishers (they publish as this repo).
+# (RELEASE_PLEASE_TOKEN) and the PyPI and crates.io publishers (they publish as this repo). So does
+# fetch-metadata, because what it reports decides below what merges without a person.
 # dependabot.yml groups them apart, so they don't hold up the other actions.
 # It merges the way the repo allows: the methods the repo settings and every ruleset on the
 # base branch permit, preferring squash, then a merge commit, then rebase.
@@ -16,31 +18,56 @@ on:
 permissions: {}
 
 jobs:
-  automerge:
+  # A PR that bumps this action runs the new version before anyone has looked at it, so the action has a
+  # job of its own with a read-only token.
+  metadata:
     # The PR author, not github.actor: anyone who pushes to the branch becomes the actor.
     if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      update-type: ${{ steps.metadata.outputs.update-type }}
+      dependency-names: ${{ steps.metadata.outputs.dependency-names }}
+    steps:
+      - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98  # v3.1.0
+        id: metadata
+
+  automerge:
+    needs: metadata
+    # A grouped PR reports its highest update type. An update whose type can't be told (it is empty when
+    # Dependabot gives no versions) may be a major, so it waits for a person too.
+    if: >-
+      contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), needs.metadata.outputs.update-type)
+      && !contains(needs.metadata.outputs.dependency-names, 'dependabot/fetch-metadata')
+      && !contains(needs.metadata.outputs.dependency-names, 'anthropics/claude-code-action')
+      && !contains(needs.metadata.outputs.dependency-names, 'googleapis/release-please-action')
+      && !contains(needs.metadata.outputs.dependency-names, 'pypa/gh-action-pypi-publish')
+      && !contains(needs.metadata.outputs.dependency-names, 'rust-lang/crates-io-auth-action')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98  # v3.1.0
-        id: metadata
-      # A grouped PR reports its highest update type. An update whose type can't be told (it is empty when
-      # Dependabot gives no versions) may be a major, so it waits for a person too.
       - name: Enable auto-merge for minor and patch updates
-        if: >-
-          contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.metadata.outputs.update-type)
-          && !contains(steps.metadata.outputs.dependency-names, 'anthropics/claude-code-action')
-          && !contains(steps.metadata.outputs.dependency-names, 'googleapis/release-please-action')
-          && !contains(steps.metadata.outputs.dependency-names, 'pypa/gh-action-pypi-publish')
-          && !contains(steps.metadata.outputs.dependency-names, 'rust-lang/crates-io-auth-action')
         env:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE: ${{ github.event.pull_request.base.ref }}
         run: |
+          # A bad fetch-metadata could report its own update as something else, so look at the files.
+          changed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          if [ -z "$changed" ]; then
+            echo "::error::GitHub listed no changed files for this PR"
+            exit 1
+          fi
+          if grep -qxF .github/workflows/dependabot-automerge.yml <<< "$changed"; then
+            echo "This PR changes the automerge workflow, so a person merges it."
+            exit 0
+          fi
           # A setting the token can't see (null) counts as allowed; the rulesets still narrow it.
           allowed=$(gh api "repos/$GITHUB_REPOSITORY" --jq '[
             (select(.allow_squash_merge != false) | "squash"),
