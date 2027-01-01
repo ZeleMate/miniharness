@@ -24,12 +24,12 @@ concurrency:
 
 jobs:
   repo-lint:
-    uses: ZeleMate/workflows/.github/workflows/repo-lint.yml@4fcdcc2c910673de9fc34d5d1b55eaae99ec236d  # v2.1.0
+    uses: ZeleMate/workflows/.github/workflows/repo-lint.yml@80db3a8ed31bc852fdb02ba25175484e4450d2d6  # v2.1.1
     permissions:
       contents: read
 
   python:
-    uses: ZeleMate/workflows/.github/workflows/python.yml@4fcdcc2c910673de9fc34d5d1b55eaae99ec236d  # v2.1.0
+    uses: ZeleMate/workflows/.github/workflows/python.yml@80db3a8ed31bc852fdb02ba25175484e4450d2d6  # v2.1.1
     permissions:
       contents: read
     with:
@@ -39,7 +39,7 @@ jobs:
       working-directory: .
 
   security:
-    uses: ZeleMate/workflows/.github/workflows/security.yml@4fcdcc2c910673de9fc34d5d1b55eaae99ec236d  # v2.1.0
+    uses: ZeleMate/workflows/.github/workflows/security.yml@80db3a8ed31bc852fdb02ba25175484e4450d2d6  # v2.1.1
     permissions:
       contents: read
     with:
