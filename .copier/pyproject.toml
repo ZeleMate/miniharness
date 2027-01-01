@@ -8,7 +8,7 @@ name = "ci-tools"
 version = "0"
 requires-python = ">=3.13"
 dependencies = [
-    "copier>=9.19",
+    "copier>=9.19.2",
 ]
 
 [tool.uv]
